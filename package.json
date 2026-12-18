@@ -1,0 +1,10 @@
+{
+  "name": "eda-i-byudzhet",
+  "private": true,
+  "description": "Еда и бюджет: калории, БЖУ и тенге. Статичное приложение без сервера.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "start": "node tools/serve.js"
+  }
+}

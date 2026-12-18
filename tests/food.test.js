@@ -1,0 +1,165 @@
+// Автотесты записи еды: поиск, порции, «как в прошлый раз», недавнее.
+// Продукты и записи здесь вымышленные (кроме цифр гречки - они из USDA, № 170686).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  defaultPortion, findProduct, lastPortion, makeEntry, normalize, nutrientsFor, portionText,
+  recentProductIds, searchProducts, updateEntry, validatePortion
+} from '../app/js/food.js';
+import { daySummary } from '../app/js/day.js';
+
+const P = [
+  { id: 'a', name: 'Гречка варёная', alias: 'гречневая каша', kcal: 92, protein: 3.4, fat: 0.6, carbs: 19.9 },
+  { id: 'b', name: 'Куриная грудка запечённая', alias: 'курица филе', kcal: 165, protein: 31, fat: 3.6, carbs: 0 },
+  { id: 'c', name: 'Курица с кожей, запечённая', kcal: 239, protein: 27.3, fat: 13.6, carbs: 0 },
+  { id: 'd', name: 'Банан', kcal: 89, protein: 1.1, fat: 0.3, carbs: 22.8, units: [{ label: 'шт (средний)', g: 118 }] },
+  { id: 'e', name: 'Яйцо куриное сырое', alias: 'яйца', kcal: 143, protein: 12.6, fat: 9.5, carbs: 0.7, units: [{ label: 'шт (крупное)', g: 50 }] }
+];
+const ids = list => list.map(p => p.id);
+const at = (d, h, m) => new Date(2026, 11, d, h, m);
+
+test('normalize: строчные, ё = е, без знаков', () => {
+  assert.equal(normalize('  Ёжик, «Йогурт»! 2,5% '), 'ежик йогурт 2 5%');
+  assert.equal(normalize(null), '');
+});
+
+test('поиск: начало слова, доп. слова, окончания', () => {
+  assert.deepEqual(ids(searchProducts(P, 'греч')), ['a']);
+  assert.deepEqual(ids(searchProducts(P, 'каша')), ['a']);
+  assert.deepEqual(ids(searchProducts(P, 'бананы')), ['d']);
+  assert.deepEqual(ids(searchProducts(P, 'яйца')), ['e']);
+  assert.deepEqual(ids(searchProducts(P, 'ГРЕЧКА')), ['a']);
+});
+
+test('поиск: все слова запроса должны найтись', () => {
+  assert.deepEqual(ids(searchProducts(P, 'кур гр')), ['b']);
+  assert.deepEqual(ids(searchProducts(P, 'курица банан')), []);
+});
+
+test('поиск: первое слово названия выше, при равенстве - порядок в базе', () => {
+  assert.deepEqual(ids(searchProducts(P, 'курица')), ['c', 'b']);
+  // «кур» - начало слова «куриное», поэтому яйцо тоже подходит, но ниже всех.
+  assert.deepEqual(ids(searchProducts(P, 'кур')), ['b', 'c', 'e']);
+});
+
+test('поиск: избранное и недавнее поднимаются выше', () => {
+  assert.deepEqual(ids(searchProducts(P, 'курица', { favorites: ['b'] })), ['b', 'c']);
+  assert.deepEqual(ids(searchProducts(P, 'кур', { recent: ['c'] })), ['c', 'b', 'e']);
+});
+
+test('поиск: пустой запрос и нет совпадений', () => {
+  assert.deepEqual(searchProducts(P, '   '), []);
+  assert.deepEqual(searchProducts(P, 'плов'), []);
+});
+
+test('поиск: короткая основа не цепляет чужие слова', () => {
+  const extra = [...P, { id: 'f', name: 'Йогурт греческий', kcal: 59, protein: 10.2, fat: 0.4, carbs: 3.6 }];
+  assert.deepEqual(ids(searchProducts(extra, 'гречка')), ['a']);
+});
+
+test('калории порции: цифры на 100 г × граммы', () => {
+  assert.deepEqual(nutrientsFor(P[0], 200), { kcal: 184, protein: 6.8, fat: 1.2, carbs: 39.8 });
+  assert.deepEqual(nutrientsFor(P[0], 0), { kcal: 0, protein: 0, fat: 0, carbs: 0 });
+});
+
+test('запись в штуках: 2 яйца по 50 г = 100 г', () => {
+  const e = makeEntry({ product: P[4], unit: P[4].units[0], count: 2, now: at(18, 13, 5), id: 'x1' });
+  assert.equal(e.date, '2026-12-18');
+  assert.equal(e.time, '13:05');
+  assert.equal(e.grams, 100);
+  assert.equal(e.kcal, 143);
+  assert.equal(e.protein, 12.6);
+  assert.deepEqual(e.per100, { kcal: 143, protein: 12.6, fat: 9.5, carbs: 0.7 });
+  assert.equal(e.price, null);
+  assert.equal(portionText(e), '2 шт (крупное) · 100 г');
+});
+
+test('запись в граммах и своё время', () => {
+  const e = makeEntry({ product: P[0], grams: 250, time: '19:40', now: at(18, 21, 0), id: 'x2' });
+  assert.equal(e.time, '19:40');
+  assert.equal(e.kcal, 230);
+  assert.equal(e.unit, null);
+  assert.equal(portionText(e), '250 г');
+});
+
+test('половина штуки', () => {
+  const e = makeEntry({ product: P[3], unit: P[3].units[0], count: 0.5, now: at(18, 10, 0), id: 'x3' });
+  assert.equal(e.grams, 59);
+  assert.equal(portionText(e), '0,5 шт (средний) · 59 г');
+});
+
+test('правка записи пересчитывает калории и не трогает дату', () => {
+  const e = makeEntry({ product: P[0], grams: 200, now: at(18, 13, 0), id: 'x4' });
+  const u = updateEntry(e, { grams: 300, time: '14:00' });
+  assert.equal(u.id, 'x4');
+  assert.equal(u.date, e.date);
+  assert.equal(u.createdAt, e.createdAt);
+  assert.equal(u.time, '14:00');
+  assert.equal(u.kcal, 276);
+  // Правка считает по цифрам, сохранённым в записи, даже если в базе их поменяли.
+  const u2 = updateEntry({ ...e, per100: { kcal: 100, protein: 1, fat: 1, carbs: 1 } }, { grams: 50 });
+  assert.equal(u2.kcal, 50);
+});
+
+test('как в прошлый раз: берётся самая новая запись продукта', () => {
+  const entries = [
+    makeEntry({ product: P[0], grams: 180, now: at(16, 13, 0), id: '1' }),
+    makeEntry({ product: P[0], grams: 220, now: at(17, 13, 0), id: '2' }),
+    makeEntry({ product: P[1], grams: 150, now: at(18, 13, 0), id: '3' })
+  ];
+  assert.deepEqual(lastPortion(entries, 'a'), { unit: null, count: null, grams: 220 });
+  assert.equal(lastPortion(entries, 'd'), null);
+  assert.deepEqual(defaultPortion(P[0], entries), { unit: null, count: null, grams: 220 });
+});
+
+test('порция по умолчанию: 1 штука, иначе 100 г', () => {
+  assert.deepEqual(defaultPortion(P[3], []), { unit: P[3].units[0], count: 1, grams: 118 });
+  assert.deepEqual(defaultPortion(P[0], []), { unit: null, count: null, grams: 100 });
+});
+
+test('прошлая штука пропала из базы - порция в граммах', () => {
+  const old = makeEntry({ product: P[3], unit: { label: 'гроздь', g: 400 }, count: 1, now: at(17, 9, 0), id: '9' });
+  assert.deepEqual(defaultPortion(P[3], [old]), { unit: null, count: null, grams: 400 });
+});
+
+test('недавнее: разные продукты, сначала новые', () => {
+  const entries = [
+    makeEntry({ product: P[0], grams: 200, now: at(16, 13, 0), id: '1' }),
+    makeEntry({ product: P[1], grams: 150, now: at(17, 13, 0), id: '2' }),
+    makeEntry({ product: P[0], grams: 200, now: at(18, 13, 0), id: '3' }),
+    makeEntry({ product: P[3], grams: 118, now: at(18, 16, 0), id: '4' })
+  ];
+  assert.deepEqual(recentProductIds(entries), ['d', 'a', 'b']);
+  assert.deepEqual(recentProductIds(entries, 2), ['d', 'a']);
+  assert.deepEqual(recentProductIds([]), []);
+});
+
+test('проверка порции', () => {
+  assert.equal(validatePortion({ unit: null, grams: 150 }).ok, true);
+  assert.equal(validatePortion({ unit: null, grams: 0 }).ok, false);
+  assert.equal(validatePortion({ unit: null, grams: NaN }).ok, false);
+  assert.equal(validatePortion({ unit: null, grams: 6000 }).ok, false);
+  assert.equal(validatePortion({ unit: P[3].units[0], count: 0.5 }).ok, true);
+  assert.equal(validatePortion({ unit: P[3].units[0], count: 0 }).ok, false);
+  assert.equal(validatePortion({ unit: P[3].units[0], count: 101 }).ok, false);
+});
+
+test('продукт из базы, а если его там нет - из записи', () => {
+  assert.equal(findProduct('a', P, []).name, 'Гречка варёная');
+  const gone = makeEntry({ product: { id: 'z', name: 'Старый продукт', kcal: 50, protein: 1, fat: 2, carbs: 3 }, grams: 100, now: at(18, 8, 0), id: 'q' });
+  assert.deepEqual(findProduct('z', P, [gone]), { id: 'z', name: 'Старый продукт', kcal: 50, protein: 1, fat: 2, carbs: 3, units: [] });
+  assert.equal(findProduct('nope', P, []), null);
+});
+
+test('записи складываются в итог дня', () => {
+  const entries = [
+    makeEntry({ product: P[0], grams: 200, now: at(18, 13, 0), id: '1' }),
+    makeEntry({ product: P[4], unit: P[4].units[0], count: 2, now: at(18, 9, 0), id: '2' }),
+    makeEntry({ product: P[1], grams: 150, now: at(17, 19, 0), id: '3' })
+  ];
+  const day = daySummary(entries, '2026-12-18');
+  assert.deepEqual(day.items.map(e => e.id), ['2', '1']);
+  assert.equal(day.kcal, 184 + 143);
+  assert.equal(Math.round(day.protein * 10) / 10, 6.8 + 12.6);
+  assert.equal(day.money, 0);
+});

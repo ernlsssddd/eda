@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Главный экран - 2 варианта (макет)</title>
+<style>
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  --page-bg: #DCD8D0; --page-ink: #1D1B18; --page-muted: #6B665E;
+  --seg-bg: rgba(255,255,255,.6); --seg-on: #1D1B18; --seg-on-ink: #FFFFFF;
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", "Roboto Mono", Menlo, Consolas, monospace;
+  background: var(--page-bg); color: var(--page-ink);
+  font-family: var(--sans); -webkit-font-smoothing: antialiased;
+}
+body[data-theme="dark"] {
+  --page-bg: #0B0B0A; --page-ink: #EEEAE3; --page-muted: #9A948B;
+  --seg-bg: rgba(255,255,255,.08); --seg-on: #EEEAE3; --seg-on-ink: #121211;
+  color-scheme: dark;
+}
+
+/* ---------- Страница ---------- */
+.page-head { max-width: 880px; margin: 0 auto; padding: 28px 20px 4px; }
+.page-head h1 { margin: 0 0 6px; font-size: 22px; letter-spacing: -.01em; }
+.page-head p { margin: 0 0 16px; font-size: 14px; line-height: 1.45; color: var(--page-muted); }
+.controls { display: flex; flex-wrap: wrap; gap: 10px; }
+.seg { display: inline-flex; padding: 3px; border-radius: 12px; background: var(--seg-bg); }
+.seg button { appearance: none; border: 0; border-radius: 9px; padding: 8px 12px; background: transparent; color: inherit; font: 600 14px/1.2 var(--sans); cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--seg-on); color: var(--seg-on-ink); }
+.phones { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-end; gap: 56px 64px; padding: 28px 20px 72px; }
+.phones figure { margin: 0; }
+.phones figcaption { max-width: 375px; margin: 0 auto 20px; text-align: center; font-size: 16px; font-weight: 700; }
+.phones figcaption span { display: block; margin-top: 4px; font-size: 13px; font-weight: 400; line-height: 1.4; color: var(--page-muted); }
+
+/* ---------- Телефон ---------- */
+.phone { position: relative; width: 375px; height: 812px; overflow: hidden; border-radius: 48px; background: var(--bg); color: var(--ink); font-family: var(--sans);
+  box-shadow: 0 0 0 11px #141414, 0 0 0 12px #2B2B2B, 0 30px 60px rgba(0,0,0,.28); }
+.island { position: absolute; z-index: 5; top: 11px; left: 50%; width: 120px; height: 34px; border-radius: 20px; background: #000; transform: translateX(-50%); }
+.status { position: absolute; z-index: 4; inset: 0 0 auto 0; height: 50px; padding: 6px 30px 0 38px; display: flex; align-items: center; justify-content: space-between; font-size: 15px; font-weight: 600; background: linear-gradient(var(--bg) 75%, transparent); }
+.status .icons { display: flex; align-items: center; gap: 6px; }
+.status svg { fill: currentColor; }
+.batt { position: relative; width: 25px; height: 12px; border: 1.5px solid currentColor; border-radius: 4px; }
+.batt::after { content: ""; position: absolute; inset: 1.5px 6px 1.5px 1.5px; border-radius: 1.5px; background: currentColor; }
+.homebar { position: absolute; z-index: 6; bottom: 8px; left: 50%; width: 134px; height: 5px; border-radius: 3px; background: var(--ink); transform: translateX(-50%); }
+.scroll { position: absolute; inset: 50px 0 0 0; overflow-y: auto; scrollbar-width: none; }
+.scroll::-webkit-scrollbar { display: none; }
+.cta { position: absolute; z-index: 3; left: 16px; right: 16px; bottom: 30px; height: 64px; border: 0; border-radius: 22px; display: flex; align-items: center; justify-content: center; gap: 10px; font: 700 20px/1 var(--sans); cursor: pointer; transition: transform .1s; }
+.cta:active { transform: scale(.98); }
+.plus { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; font-size: 22px; font-weight: 600; line-height: 1; }
+.toast { position: absolute; z-index: 7; left: 24px; right: 24px; bottom: 108px; padding: 12px 14px; border-radius: 14px; font-size: 14px; text-align: center; opacity: 0; transform: translateY(6px); transition: .2s; pointer-events: none; background: var(--ink); color: var(--bg); }
+.toast.show { opacity: 1; transform: none; }
+.fade { position: absolute; z-index: 1; left: 0; right: 0; bottom: 0; pointer-events: none; background: linear-gradient(to bottom, transparent, var(--bg) 45%); }
+.b .toast { bottom: 216px; }
+.a .fade { height: 140px; }
+.b .fade { height: 250px; }
+.num { font-variant-numeric: tabular-nums; }
+
+/* ---------- Вариант А: Три числа ---------- */
+.a { --bg: #F4F1EA; --surface: #FFFFFF; --ink: #1D1B18; --muted: #77716A; --line: #E6E0D6; --accent: #1F6F5C; --accent-ink: #FFFFFF; --track: #E5DFD4; --over: #A39A8B; }
+body[data-theme="dark"] .a { --bg: #121211; --surface: #1C1C1A; --ink: #F2EFE9; --muted: #9D978E; --line: #2D2C29; --accent: #5FC1A4; --accent-ink: #0D1915; --track: #2B2A27; --over: #6F695F; }
+.a .scroll { padding: 14px 20px 150px; }
+.a-date { font-size: 15px; font-weight: 600; color: var(--muted); }
+.a-hero { margin: 28px 0 22px; }
+.a-label { font-size: 15px; color: var(--muted); }
+.a-big { display: flex; align-items: baseline; gap: 10px; margin: 4px 0 16px; }
+.a-big b { font-size: 92px; line-height: .95; font-weight: 800; letter-spacing: -.045em; }
+.a-big span { font-size: 22px; font-weight: 600; color: var(--muted); }
+.a-bar { height: 8px; overflow: hidden; border-radius: 8px; background: var(--track); }
+.a-bar i { display: block; height: 100%; border-radius: 8px; background: var(--accent); }
+.a-bar.over i { background: var(--over); }
+.a-cap { margin-top: 9px; font-size: 14px; color: var(--muted); }
+.a-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.a-tile { padding: 16px 16px 14px; border: 1px solid var(--line); border-radius: 22px; background: var(--surface); }
+.a-tile-label { font-size: 14px; font-weight: 600; color: var(--muted); }
+.a-tile-num { margin: 6px 0 3px; font-size: 32px; font-weight: 800; letter-spacing: -.03em; white-space: nowrap; }
+.a-tile-num span { margin-left: 4px; font-size: 17px; font-weight: 600; letter-spacing: 0; color: var(--muted); }
+.a-tile-cap { font-size: 13px; color: var(--muted); }
+.a-list-h { margin: 28px 0 4px; font-size: 15px; font-weight: 700; }
+.a-list { margin: 0; padding: 0; list-style: none; }
+.a-list li { display: grid; grid-template-columns: 46px 1fr auto; gap: 10px; align-items: start; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.a-time { padding-top: 2px; font-size: 14px; color: var(--muted); }
+.a-name { font-size: 16px; font-weight: 600; }
+.a-name small, .a-vals small { display: block; margin-top: 3px; font-size: 13px; font-weight: 400; color: var(--muted); }
+.a-vals { text-align: right; white-space: nowrap; font-size: 14px; color: var(--muted); }
+.a-vals b { font-size: 16px; color: var(--ink); }
+.a .cta { background: var(--accent); color: var(--accent-ink); box-shadow: 0 10px 24px rgba(31,111,92,.25); }
+.a .plus { background: rgba(255,255,255,.2); }
+body[data-theme="dark"] .a .cta { box-shadow: none; }
+body[data-theme="dark"] .a .plus { background: rgba(0,0,0,.12); }
+
+/* ---------- Вариант Б: Чек дня ---------- */
+.b { --bg: #E8E3D8; --paper: #FFFDF7; --ink: #22201C; --muted: #8A8377; --line: #CEC6B7; --btn: #22201C; --btn-ink: #FFFDF7; }
+body[data-theme="dark"] .b { --bg: #0F0F0E; --paper: #1D1C1A; --ink: #EEE9DF; --muted: #9B9488; --line: #3D3B35; --btn: #EEE9DF; --btn-ink: #161514; }
+.b .scroll { padding: 14px 16px 250px; }
+.b-day { padding: 0 4px 14px; font-size: 15px; font-weight: 600; color: var(--muted); }
+.b-paper { position: relative; padding: 22px 18px 18px; background: var(--paper); font: 14px/1.35 var(--mono); }
+.b-paper::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 8px; background: var(--paper);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='8'%3E%3Cpath d='M0 0h16L8 8z'/%3E%3C/svg%3E") 0 0 / 16px 8px repeat-x;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='8'%3E%3Cpath d='M0 0h16L8 8z'/%3E%3C/svg%3E") 0 0 / 16px 8px repeat-x; }
+.b-title { text-align: center; font-size: 17px; font-weight: 700; letter-spacing: .3em; }
+.b-sub { margin: 6px 0 16px; text-align: center; font-size: 12px; letter-spacing: .14em; color: var(--muted); }
+.b-cols, .b-row { display: grid; grid-template-columns: 1fr 56px 56px; column-gap: 6px; align-items: baseline; }
+.b-cols span + span, .b-row span + span { text-align: right; }
+.b-cols { padding-bottom: 8px; border-bottom: 1px dashed var(--line); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+.b-item { padding: 10px 0 8px; }
+.b-name { overflow: hidden; white-space: nowrap; }
+.b-name::after { content: " . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . ."; color: var(--line); }
+.b-meta { margin-top: 3px; font-size: 12px; color: var(--muted); }
+.b-sep { margin: 6px 0 10px; border-top: 1px dashed var(--line); }
+.b-total { font-weight: 700; }
+.b-norm { margin-top: 6px; font-size: 12px; color: var(--muted); }
+.b-left { position: absolute; z-index: 2; left: 16px; right: 16px; bottom: 106px; padding: 14px 14px 13px; border-radius: 18px; background: var(--paper); box-shadow: 0 8px 28px rgba(0,0,0,.10); }
+.b-left-h { margin-bottom: 8px; font: 11px/1 var(--mono); letter-spacing: .22em; text-transform: uppercase; color: var(--muted); }
+.b-grid { display: grid; grid-template-columns: 1.15fr .75fr 1.1fr; gap: 8px; }
+.b-cell b { display: block; font: 700 27px/1.05 var(--mono); letter-spacing: -.04em; white-space: nowrap; }
+.b-cell span { display: block; margin-top: 4px; font-size: 12px; line-height: 1.25; color: var(--muted); }
+.b .cta { background: var(--btn); color: var(--btn-ink); }
+.b .plus { width: 26px; height: 26px; border: 2px solid currentColor; font-size: 18px; }
+
+/* Узкий экран (настоящий телефон): без рамки и без нарисованной строки состояния */
+@media (max-width: 440px) {
+  .phones { padding: 20px 0 48px; gap: 40px; }
+  .phones figure { width: 100%; }
+  .phones figcaption { padding: 0 20px; }
+  .phone { width: 100%; border-radius: 0; box-shadow: none; }
+  .island, .status, .homebar { display: none; }
+  .scroll { inset: 0; }
+  .cta { bottom: 20px; }
+  .b-left { bottom: 96px; }
+  .toast { bottom: 98px; }
+  .b .toast { bottom: 206px; }
+}
+</style>
+</head>
+<body data-theme="light">
+<header class="page-head">
+  <h1>Главный экран: 2 варианта</h1>
+  <p>Макет для выбора. Все цифры условные, ничего не сохраняется.<br>Переключай день и тему, жми «Добавить».</p>
+  <div class="controls">
+    <div class="seg" role="group" aria-label="День">
+      <button type="button" data-set-day="wed" aria-pressed="true">Среда</button>
+      <button type="button" data-set-day="fri" aria-pressed="false">Пятница, доставка</button>
+    </div>
+    <div class="seg" role="group" aria-label="Тема">
+      <button type="button" data-set-theme="light" aria-pressed="true">Светлая</button>
+      <button type="button" data-set-theme="dark" aria-pressed="false">Тёмная</button>
+    </div>
+  </div>
+</header>
+
+<main class="phones">
+  <figure>
+    <figcaption>А · Три числа<span>Главные цифры крупно сверху. Деньги - за день.</span></figcaption>
+    <div class="phone a" id="phoneA"></div>
+  </figure>
+  <figure>
+    <figcaption>Б · Чек дня<span>В каждой строке калории и тенге. Остаток внизу, под большим пальцем. Деньги - за неделю.</span></figcaption>
+    <div class="phone b" id="phoneB"></div>
+  </figure>
+</main>
+
+<script>
+(() => {
+  const fmt = n => Math.round(n).toLocaleString('ru-RU');
+
+  // Условный профиль и условные записи - только для макета.
+  const PROFILE = { kcal: 2400, protein: 120, moneyDay: 3000, moneyWeek: 21000 };
+  const DAYS = {
+    wed: {
+      title: 'Среда, 16 декабря', receipt: 'СР · 16.12.2026', weekSpentBefore: 6660,
+      items: [
+        { time: '14:10', name: 'Плов домашний', portion: '350 г', kcal: 630, protein: 20, price: null },
+        { time: '17:40', name: 'Кефир 2,5%', portion: '250 мл', kcal: 125, protein: 7, price: 140 }
+      ]
+    },
+    fri: {
+      title: 'Пятница, 18 декабря', receipt: 'ПТ · 18.12.2026', weekSpentBefore: 10460,
+      items: [
+        { time: '14:00', name: 'Плов домашний', portion: '350 г', kcal: 630, protein: 20, price: null },
+        { time: '17:30', name: 'Кефир 2,5%', portion: '250 мл', kcal: 125, protein: 7, price: 140 },
+        { time: '20:40', name: 'Пицца пепперони', portion: '4 куска · доставка', kcal: 1180, protein: 50, price: 3900 },
+        { time: '20:40', name: 'Картофель фри', portion: '1 порция · доставка', kcal: 340, protein: 4, price: 1100 },
+        { time: '23:10', name: 'Чай с печеньем', portion: '3 шт', kcal: 280, protein: 3, price: null }
+      ]
+    }
+  };
+  const state = { day: 'wed' };
+
+  const total = d => d.items.reduce((s, it) => ({
+    kcal: s.kcal + it.kcal,
+    protein: s.protein + it.protein,
+    money: s.money + (it.price || 0)
+  }), { kcal: 0, protein: 0, money: 0 });
+
+  const chrome = `
+    <div class="island"></div>
+    <div class="status"><span class="num">12:30</span><span class="icons">
+      <svg width="18" height="12" viewBox="0 0 18 12" aria-hidden="true"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg>
+      <span class="batt"></span></span></div>
+    <div class="homebar"></div>`;
+
+  const cta = `
+    <div class="fade"></div>
+    <button class="cta" type="button"><span class="plus">+</span>Добавить</button>
+    <div class="toast" role="status">Это макет. Добавление сделаем на этапе 3.</div>`;
+
+  function renderA(d) {
+    const t = total(d);
+    const leftK = PROFILE.kcal - t.kcal;
+    const pct = Math.min(100, t.kcal / PROFILE.kcal * 100);
+    const tile = (label, left, unit, norm, overWord) => {
+      const over = left < 0;
+      return `<div class="a-tile">
+        <div class="a-tile-label">${label}</div>
+        <div class="a-tile-num num">${over ? '+' : ''}${fmt(Math.abs(left))}<span>${unit}</span></div>
+        <div class="a-tile-cap">${over ? `сверх ${overWord} ${fmt(norm)}` : `осталось из ${fmt(norm)}`}</div>
+      </div>`;
+    };
+    const items = d.items.map(it => `<li>
+        <span class="a-time num">${it.time}</span>
+        <span class="a-name">${it.name}<small>${it.portion}</small></span>
+        <span class="a-vals"><b class="num">${fmt(it.kcal)}</b> ккал<small class="num">${it.price == null ? 'без цены' : fmt(it.price) + ' ₸'}</small></span>
+      </li>`).join('');
+    return `${chrome}
+      <div class="scroll">
+        <div class="a-date">${d.title}</div>
+        <section class="a-hero">
+          <div class="a-label">${leftK >= 0 ? 'Осталось на сегодня' : 'Норма на сегодня набрана'}</div>
+          <div class="a-big"><b class="num">${leftK >= 0 ? '' : '+'}${fmt(Math.abs(leftK))}</b><span>ккал${leftK >= 0 ? '' : ' сверх'}</span></div>
+          <div class="a-bar${leftK < 0 ? ' over' : ''}"><i style="width:${pct}%"></i></div>
+          <div class="a-cap num">съедено ${fmt(t.kcal)} из ≈${fmt(PROFILE.kcal)}</div>
+        </section>
+        <section class="a-tiles">
+          ${tile('Белок', PROFILE.protein - t.protein, 'г', PROFILE.protein, 'нормы')}
+          ${tile('Деньги', PROFILE.moneyDay - t.money, '₸', PROFILE.moneyDay, 'дневных')}
+        </section>
+        <div class="a-list-h">Сегодня</div>
+        <ul class="a-list">${items}</ul>
+      </div>${cta}`;
+  }
+
+  function renderB(d) {
+    const t = total(d);
+    const leftK = PROFILE.kcal - t.kcal;
+    const leftP = PROFILE.protein - t.protein;
+    const weekLeft = PROFILE.moneyWeek - (d.weekSpentBefore + t.money);
+    const rows = d.items.map(it => `<div class="b-item">
+        <div class="b-row"><span class="b-name">${it.name}</span><span class="num">${fmt(it.kcal)}</span><span class="num">${it.price == null ? '-' : fmt(it.price)}</span></div>
+        <div class="b-meta">${it.time} · ${it.portion}</div>
+      </div>`).join('');
+    const cell = (v, label, overLabel) =>
+      `<div class="b-cell"><b class="num">${v < 0 ? '+' + fmt(-v) : fmt(v)}</b><span>${v < 0 ? overLabel : label}</span></div>`;
+    return `${chrome}
+      <div class="scroll">
+        <div class="b-day">${d.title}</div>
+        <div class="b-paper">
+          <div class="b-title">ЧЕК ДНЯ</div>
+          <div class="b-sub">${d.receipt}</div>
+          <div class="b-cols"><span>Что</span><span>ккал</span><span>₸</span></div>
+          ${rows}
+          <div class="b-sep"></div>
+          <div class="b-row b-total"><span>Итого</span><span class="num">${fmt(t.kcal)}</span><span class="num">${fmt(t.money)}</span></div>
+          <div class="b-row b-norm"><span>Норма дня, примерно</span><span class="num">${fmt(PROFILE.kcal)}</span><span></span></div>
+        </div>
+      </div>
+      <div class="b-left">
+        <div class="b-left-h">Осталось</div>
+        <div class="b-grid">
+          ${cell(leftK, 'ккал на сегодня', 'ккал сверх нормы')}
+          ${cell(leftP, 'г белка', 'г белка сверх')}
+          ${cell(weekLeft, '₸ до воскресенья', '₸ сверх недели')}
+        </div>
+      </div>${cta}`;
+  }
+
+  function render() {
+    const d = DAYS[state.day];
+    document.getElementById('phoneA').innerHTML = renderA(d);
+    document.getElementById('phoneB').innerHTML = renderB(d);
+  }
+
+  document.addEventListener('click', e => {
+    const dayBtn = e.target.closest('[data-set-day]');
+    if (dayBtn) {
+      state.day = dayBtn.dataset.setDay;
+      document.querySelectorAll('[data-set-day]').forEach(b => b.setAttribute('aria-pressed', String(b === dayBtn)));
+      render();
+      return;
+    }
+    const themeBtn = e.target.closest('[data-set-theme]');
+    if (themeBtn) {
+      document.body.dataset.theme = themeBtn.dataset.setTheme;
+      document.querySelectorAll('[data-set-theme]').forEach(b => b.setAttribute('aria-pressed', String(b === themeBtn)));
+      return;
+    }
+    const ctaBtn = e.target.closest('.cta');
+    if (ctaBtn) {
+      const toast = ctaBtn.parentElement.querySelector('.toast');
+      toast.classList.add('show');
+      clearTimeout(toast.hideTimer);
+      toast.hideTimer = setTimeout(() => toast.classList.remove('show'), 2200);
+    }
+  });
+
+  // Тема по умолчанию - как в системе.
+  if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+    document.querySelector('[data-set-theme="dark"]').click();
+  }
+  render();
+})();
+</script>
+</body>
+</html>

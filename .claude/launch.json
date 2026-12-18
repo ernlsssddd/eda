@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "app",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["tools/serve.js"],
+      "port": 5173
+    },
+    {
+      "name": "app-test",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["tools/serve.js", "5174"],
+      "port": 5174
+    }
+  ]
+}
