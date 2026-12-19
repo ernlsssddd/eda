@@ -49,8 +49,9 @@ if (!Array.isArray(data.favorites)) data.favorites = [];
 if (!Array.isArray(data.custom)) data.custom = [];
 if (!data.prices || typeof data.prices !== 'object') data.prices = {};
 if (!Array.isArray(data.weights)) data.weights = [];
-const rootScreen = () => (data.profile && validateProfile(data.profile).ok ? 'main' : 'profile');
-let screen = rootScreen();
+// Приложение открывается сразу на главном, анкета - по кнопке. Без неё нормы нет.
+const hasProfile = () => Boolean(data.profile) && validateProfile(data.profile).ok;
+let screen = 'main';
 
 // Свои продукты и блюда ищутся вместе с базой и стоят выше неё.
 const allProducts = () => [...data.custom, ...PRODUCTS];
@@ -70,10 +71,10 @@ function render(keepScroll = false) {
     main: mainView, norm: normView, profile: profileView, add: addView, portion: portionView,
     product: productView, dish: dishView, week: weekView, restore: restoreView
   };
-  if (screen === 'portion' && !ui.product) screen = rootScreen();
-  if (screen === 'restore' && !restoreFile) screen = rootScreen();
-  if (screen === 'week' && rootScreen() !== 'main') screen = rootScreen();
-  if ((screen === 'product' || screen === 'dish') && draft?.kind !== screen) screen = rootScreen();
+  if (screen === 'portion' && !ui.product) screen = 'main';
+  if (screen === 'restore' && !restoreFile) screen = 'main';
+  if (screen === 'norm' && !hasProfile()) screen = 'main';
+  if ((screen === 'product' || screen === 'dish') && draft?.kind !== screen) screen = 'main';
   const y = window.scrollY;
   app.innerHTML = views[screen](data.profile ?? {});
   if (screen === 'profile') updateLossNote();
@@ -117,7 +118,7 @@ window.addEventListener('popstate', e => {
   else if ((s === 'product' || s === 'dish') && draft?.kind === s) screen = s;
   else if (s === 'week') screen = 'week';
   else if (s === 'restore' && restoreFile) screen = 'restore';
-  else screen = rootScreen();
+  else screen = 'main'; // в том числе анкета: «вперёд» на неё не возвращает
   render();
 });
 
@@ -127,15 +128,12 @@ const capitalize = s => s.charAt(0).toUpperCase() + s.slice(1);
 
 function mainView(p) {
   const today = dayKey();
-  const n = calcNorm(p);
+  // Без анкеты показываем только съеденное и потраченное: никакой нормы «по умолчанию».
+  const n = hasProfile() ? calcNorm(p) : null;
   const day = daySummary(data.entries, today);
   const spent = weekSpent(data.entries, today);
-  const left = remaining({ norm: n, day, budgetWeek: p.budgetWeek, spentWeek: spent });
-  const kLeft = Math.round(left.kcal);
-  const mLeft = left.money == null ? null : Math.round(left.money);
-  const over = kLeft < 0;
-  const eatenPct = Math.min(100, (day.kcal / n.kcal) * 100);
-  const bigText = `${over ? '+' : ''}${fmt(Math.abs(kLeft))}`;
+  const left = n ? remaining({ norm: n, day, budgetWeek: p.budgetWeek, spentWeek: spent }) : null;
+  const mLeft = left?.money == null ? null : Math.round(left.money);
   // На узком телефоне день недели короче («Чт, 17 декабря»), чтобы шапка с двумя кнопками влезала в строку.
   const now = new Date();
   const dayMonth = now.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
@@ -148,17 +146,42 @@ function mainView(p) {
         <div class="tile2-num num">${value}<span>${unit}</span></div>
         <div class="tile2-cap">${cap}</div>
       </div>`;
-  const macros = macroProgress(n, day);
-  const macroTile = `
+  const macroTile = (label, values) => `
       <div class="tile2 mac-tile">
-        <div class="tile2-label">Осталось</div>
-        <ul class="mac-list">${macros.map(m => {
-          const g = Math.round(m.left);
-          return `
-          <li><i class="mac-dot mac-${m.key}" aria-hidden="true"></i><span class="mac-name">${macroName(m.key)}</span><b class="num">${g < 0 ? `+${fmt(-g)}` : fmt(g)} г</b></li>`;
-        }).join('')}
+        <div class="tile2-label">${label}</div>
+        <ul class="mac-list">${values.map(([key, grams]) => `
+          <li><i class="mac-dot mac-${key}" aria-hidden="true"></i><span class="mac-name">${macroName(key)}</span><b class="num">${grams} г</b></li>`).join('')}
         </ul>
       </div>`;
+  let hero, macros;
+  if (n) {
+    const kLeft = Math.round(left.kcal);
+    const over = kLeft < 0;
+    const eatenPct = Math.min(100, (day.kcal / n.kcal) * 100);
+    const bigText = `${over ? '+' : ''}${fmt(Math.abs(kLeft))}`;
+    const progress = macroProgress(n, day);
+    macros = macroTile('Осталось', progress.map(m => {
+      const g = Math.round(m.left);
+      return [m.key, g < 0 ? `+${fmt(-g)}` : fmt(g)];
+    }));
+    hero = `
+      <div class="kicker">${over ? 'Норма на сегодня набрана' : 'Осталось на сегодня'}</div>
+      <div class="hero-row">
+        <div class="huge${bigText.length > 5 ? ' long' : ''}"><b class="num">${bigText}</b><span>ккал${over ? ' сверх' : ''}</span></div>
+        ${macroRing(progress)}
+      </div>
+      <div class="meter${over ? ' over' : ''}"><i style="width:${eatenPct}%"></i></div>
+      <div class="cap num">съедено ${fmt(day.kcal)} из ${fmt(n.kcal)}</div>`;
+  } else {
+    macros = macroTile('Съедено', Object.keys(MACRO_NAMES).map(key => [key, fmt(day[key])]));
+    const fresh = !data.profile && !data.entries.length && !data.custom.length && !data.weights.length;
+    hero = `
+      <div class="kicker">Съедено сегодня</div>
+      <div class="huge"><b class="num">${fmt(day.kcal)}</b><span>ккал</span></div>
+      <button class="btn secondary wide" type="button" data-act="setup">Посчитать мою норму</button>
+      <p class="note">Тогда покажу, сколько осталось на день.</p>
+      ${fresh ? '<p class="lead restore-hint">Всё хранится только на этом телефоне. Есть копия из приложения? <button class="link" type="button" data-act="backup-load">Восстановить из файла</button></p>' : ''}`;
+  }
   let moneyTile;
   if (mLeft == null) moneyTile = tile('Деньги', fmt(spent), '₸', 'потрачено за неделю');
   else if (mLeft >= 0) moneyTile = tile('Деньги', fmt(mLeft), '₸', isSunday(today) ? 'до конца недели' : 'до воскресенья');
@@ -184,19 +207,12 @@ function mainView(p) {
       <div class="main-date">${dateTitle}</div>
       <div class="top-actions">
         <button class="chip" type="button" data-act="week">Неделя</button>
-        <button class="chip" type="button" data-act="norm">Норма</button>
+        ${n ? '<button class="chip" type="button" data-act="norm">Норма</button>' : ''}
       </div>
     </header>
-    <section class="main-hero">
-      <div class="kicker">${over ? 'Норма на сегодня набрана' : 'Осталось на сегодня'}</div>
-      <div class="hero-row">
-        <div class="huge${bigText.length > 5 ? ' long' : ''}"><b class="num">${bigText}</b><span>ккал${over ? ' сверх' : ''}</span></div>
-        ${macroRing(macros)}
-      </div>
-      <div class="meter${over ? ' over' : ''}"><i style="width:${eatenPct}%"></i></div>
-      <div class="cap num">съедено ${fmt(day.kcal)} из ${fmt(n.kcal)}</div>
+    <section class="main-hero">${hero}
     </section>
-    <section class="tiles2">${macroTile}${moneyTile}</section>
+    <section class="tiles2">${macros}${moneyTile}</section>
     <h2 class="list-h">Сегодня</h2>
     ${list}
     <h2 class="list-h">Избранное</h2>
@@ -297,7 +313,7 @@ function weekView(p) {
   const today = dayKey();
   const first = firstDataDate(data);
   const s = weekSummary({ entries: data.entries, weights: data.weights, key: weekKey ?? today, today, since: first });
-  const n = calcNorm(p);
+  const n = hasProfile() ? calcNorm(p) : null;
   const isCurrent = s.start === weekRange(today).start;
   const canPrev = first != null && first < s.start;
   const canNext = !isCurrent;
@@ -345,8 +361,8 @@ function weekView(p) {
       <div class="rc-row rc-total"><span>Итого</span><span class="num">${fmt(s.kcal)}</span><span class="num">${fmt(s.money)}</span></div>
       <div class="rc-sep"></div>
       ${line('В среднем за день', s.kcalAvg == null ? '-' : `${fmt(s.kcalAvg)} ккал`)}
-      ${line('Норма дня, примерно', `${fmt(n.kcal)} ккал`)}
-      ${line('Белок в среднем', s.proteinAvg == null ? '-' : `${fmt(s.proteinAvg)} из ${fmt(n.protein)} г`)}
+      ${n ? line('Норма дня, примерно', `${fmt(n.kcal)} ккал`) : ''}
+      ${line('Белок в среднем', s.proteinAvg == null ? '-' : `${fmt(s.proteinAvg)}${n ? ` из ${fmt(n.protein)}` : ''} г`)}
       ${moneyLines}
       ${line('Вес в среднем', s.weightAvg == null ? 'нет взвешиваний' : `${fmt1(s.weightAvg)} кг`)}${weightChange}
       ${line('Дней с записями', `${s.daysWithEntries} из ${s.daysTracked}`)}
@@ -689,7 +705,7 @@ function confirmRestore() {
   weekKey = null;
   if (depth > 0) history.go(-depth);
   depth = 0;
-  screen = rootScreen();
+  screen = 'main';
   render();
   toast('Данные восстановлены из файла', 4000);
 }
@@ -1392,10 +1408,10 @@ function profileView(p) {
       </label>`;
   return `
   <main class="screen">
+    ${hasProfile() ? '' : '<div class="sheet-top"><button class="chip" type="button" data-act="back">← Назад</button></div>'}
     <header>
       <h1>Профиль</h1>
       <p class="lead">Нужен, чтобы посчитать норму. Данные хранятся только на этом телефоне.</p>
-      ${data.profile ? '' : '<p class="lead restore-hint">Есть копия из приложения? <button class="link" type="button" data-act="backup-load">Восстановить из файла</button></p>'}
     </header>
     <form id="profile-form" novalidate>
       <fieldset>
@@ -1677,9 +1693,10 @@ document.addEventListener('click', e => {
   if (act === 'edit') {
     screen = 'profile';
     render();
+  } else if (act === 'setup') {
+    push('profile');
   } else if (act === 'done') {
-    screen = 'main';
-    render();
+    backToMain();
   } else if (act === 'norm') {
     screen = 'norm';
     render();
