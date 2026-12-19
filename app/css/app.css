@@ -21,7 +21,8 @@
   color-scheme: dark;
 }
 
-* { box-sizing: border-box; }
+/* manipulation: двойное нажатие не приближает экран (iPhone), приближение двумя пальцами остаётся */
+* { box-sizing: border-box; touch-action: manipulation; }
 html { -webkit-text-size-adjust: 100%; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.4 var(--sans); -webkit-font-smoothing: antialiased; }
 button, input { font: inherit; color: inherit; }
