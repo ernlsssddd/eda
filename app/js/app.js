@@ -11,7 +11,7 @@ import {
   portionText, recentProductIds, searchProducts, timeOf, updateEntry, validatePortion
 } from './food.js';
 import { PRODUCTS, SOURCE } from './products.js';
-import { costFor, dishCost, makePackPrice, packRate, priceRate, validatePackPrice, validatePrice } from './money.js';
+import { costFor, dishCost, makePackPrice, packRate, priceRate, usesMoney, validatePackPrice, validatePrice } from './money.js';
 import {
   dishNutrition, energyMismatch, makeCustomProduct, makeDish, makePart, validateCustomProduct, validateDish
 } from './custom.js';
@@ -19,6 +19,7 @@ import {
   addDays, addWeight, firstDataDate, latestWeight, profileWithWeight, removeWeight, validateWeight, weekSummary
 } from './week.js';
 import { MAX_BACKUP_BYTES, backupFileName, backupStats, makeBackup, parseBackup } from './backup.js';
+import { INTRO_STEPS, allowedStep, needsIntro, stepErrors } from './intro.js';
 
 const app = document.getElementById('app');
 const toastEl = document.getElementById('toast');
@@ -49,9 +50,11 @@ if (!Array.isArray(data.favorites)) data.favorites = [];
 if (!Array.isArray(data.custom)) data.custom = [];
 if (!data.prices || typeof data.prices !== 'object') data.prices = {};
 if (!Array.isArray(data.weights)) data.weights = [];
-// Приложение открывается сразу на главном, анкета - по кнопке. Без неё нормы нет.
+// Новому человеку сначала анкета по шагам, её можно пропустить. Без неё нормы нет.
 const hasProfile = () => Boolean(data.profile) && validateProfile(data.profile).ok;
-let screen = 'main';
+let screen = needsIntro(data) ? 'intro' : 'main';
+let intro = {};          // ответы анкеты, пока норму не посчитали
+let introStep = 0;
 
 // Свои продукты и блюда ищутся вместе с базой и стоят выше неё.
 const allProducts = () => [...data.custom, ...PRODUCTS];
@@ -69,7 +72,7 @@ history.replaceState({ d: 0 }, '');
 function render(keepScroll = false) {
   const views = {
     main: mainView, norm: normView, profile: profileView, add: addView, portion: portionView,
-    product: productView, dish: dishView, week: weekView, restore: restoreView
+    product: productView, dish: dishView, week: weekView, restore: restoreView, intro: introView
   };
   if (screen === 'portion' && !ui.product) screen = 'main';
   if (screen === 'restore' && !restoreFile) screen = 'main';
@@ -80,6 +83,7 @@ function render(keepScroll = false) {
   if (screen === 'profile') updateLossNote();
   window.scrollTo(0, keepScroll ? y : 0);
   if (screen === 'add') document.getElementById('q')?.focus();
+  if (screen === 'intro') document.querySelector('#intro-form input')?.focus();
   if (screen === 'product' && !draft.id) {
     document.querySelector(`#product-form [name="${draft.name ? 'kcal' : 'name'}"]`)?.focus();
   }
@@ -118,7 +122,14 @@ window.addEventListener('popstate', e => {
   else if ((s === 'product' || s === 'dish') && draft?.kind === s) screen = s;
   else if (s === 'week') screen = 'week';
   else if (s === 'restore' && restoreFile) screen = 'restore';
-  else screen = 'main'; // в том числе анкета: «вперёд» на неё не возвращает
+  else if (s === 'intro' && !hasProfile()) { // норма уже есть - старый шаг из истории не показываем
+    introStep = e.state.step;
+    screen = 'intro';
+  } else {
+    // Самое начало истории: у нового человека это первый вопрос анкеты.
+    introStep = 0;
+    screen = needsIntro(data) ? 'intro' : 'main'; // «вперёд» на «Профиль» не возвращает
+  }
   render();
 });
 
@@ -179,11 +190,13 @@ function mainView(p) {
       <div class="kicker">Съедено сегодня</div>
       <div class="huge"><b class="num">${fmt(day.kcal)}</b><span>ккал</span></div>
       <button class="btn secondary wide" type="button" data-act="setup">Посчитать мою норму</button>
-      <p class="note">Тогда покажу, сколько осталось на день.</p>
+      <p class="note">С нормой видно, сколько осталось на день.</p>
       ${fresh ? '<p class="lead restore-hint">Всё хранится только на этом телефоне. Есть копия из приложения? <button class="link" type="button" data-act="backup-load">Восстановить из файла</button></p>' : ''}`;
   }
+  const withMoney = usesMoney(data.entries, n ? p.budgetWeek : null);
   let moneyTile;
-  if (mLeft == null) moneyTile = tile('Деньги', fmt(spent), '₸', 'потрачено за неделю');
+  if (!withMoney) moneyTile = '';
+  else if (mLeft == null) moneyTile = tile('Деньги', fmt(spent), '₸', 'потрачено за неделю');
   else if (mLeft >= 0) moneyTile = tile('Деньги', fmt(mLeft), '₸', isSunday(today) ? 'до конца недели' : 'до воскресенья');
   else moneyTile = tile('Деньги', `+${fmt(-mLeft)}`, '₸', 'сверх недели');
 
@@ -212,7 +225,7 @@ function mainView(p) {
     </header>
     <section class="main-hero">${hero}
     </section>
-    <section class="tiles2">${macros}${moneyTile}</section>
+    <section class="tiles2${withMoney ? '' : ' solo'}">${macros}${moneyTile}</section>
     <h2 class="list-h">Сегодня</h2>
     ${list}
     <h2 class="list-h">Избранное</h2>
@@ -318,6 +331,9 @@ function weekView(p) {
   const canPrev = first != null && first < s.start;
   const canNext = !isCurrent;
 
+  const withMoney = usesMoney(data.entries, p.budgetWeek);
+  const moneyCell = text => (withMoney ? `<span class="num">${text}</span>` : '');
+
   // Чек: будущие дни и дни до начала пользования пустые и бледные, прошедший день без записей - прочерк.
   const rows = s.days.map((d, i) => {
     const blank = d.future || d.before;
@@ -328,7 +344,7 @@ function weekView(p) {
     }
     const cls = `${blank ? ' future' : ''}${d.date === today ? ' today' : ''}`;
     return `
-        <div class="rc-row${cls}"><span>${WEEKDAYS[i]} ${Number(d.date.slice(8))}</span><span class="num">${kcal}</span><span class="num">${money}</span></div>`;
+        <div class="rc-row${cls}"><span>${WEEKDAYS[i]} ${Number(d.date.slice(8))}</span><span class="num">${kcal}</span>${moneyCell(money)}</div>`;
   }).join('');
 
   const line = (label, value) => `
@@ -352,13 +368,13 @@ function weekView(p) {
       </div>
     </header>
     <h1 class="wk-title">${weekTitle(s.start, s.end, today)}</h1>
-    <section class="rc" aria-label="Чек недели">
+    <section class="rc${withMoney ? '' : ' nomoney'}" aria-label="Чек недели">
       <div class="rc-title">ЧЕК НЕДЕЛИ</div>
       <div class="rc-date num">${shortDate(s.start)} - ${fmtDate(s.end)}</div>
-      <div class="rc-row rc-cols"><span>День</span><span>ккал</span><span>₸</span></div>
+      <div class="rc-row rc-cols"><span>День</span><span>ккал</span>${withMoney ? '<span>₸</span>' : ''}</div>
       ${rows}
       <div class="rc-sep"></div>
-      <div class="rc-row rc-total"><span>Итого</span><span class="num">${fmt(s.kcal)}</span><span class="num">${fmt(s.money)}</span></div>
+      <div class="rc-row rc-total"><span>Итого</span><span class="num">${fmt(s.kcal)}</span>${moneyCell(fmt(s.money))}</div>
       <div class="rc-sep"></div>
       ${line('В среднем за день', s.kcalAvg == null ? '-' : `${fmt(s.kcalAvg)} ккал`)}
       ${n ? line('Норма дня, примерно', `${fmt(n.kcal)} ккал`) : ''}
@@ -366,7 +382,7 @@ function weekView(p) {
       ${moneyLines}
       ${line('Вес в среднем', s.weightAvg == null ? 'нет взвешиваний' : `${fmt1(s.weightAvg)} кг`)}${weightChange}
       ${line('Дней с записями', `${s.daysWithEntries} из ${s.daysTracked}`)}
-      <p class="rc-foot">Средние - по дням с записями.<br>Деньги - по записям с ценой.</p>
+      <p class="rc-foot">Средние - по дням с записями.${withMoney ? '<br>Деньги - по записям с ценой.' : ''}</p>
     </section>
     ${weightSection()}
     ${installSection()}
@@ -1395,6 +1411,101 @@ function deleteCustom() {
   toast('Удалено. Прошлые записи остались.');
 }
 
+/* ---------- Анкета по шагам ---------- */
+
+function openIntro() {
+  intro = { ...(data.profile ?? {}) };
+  introStep = 0;
+  push('intro', { step: 0 });
+}
+
+function introView() {
+  introStep = allowedStep(intro, introStep);
+  const step = introStep;
+  const pick = (field, value, title, hint = '') =>
+    `<button class="pick${intro[field] === value ? ' on' : ''}" type="button" data-act="intro-pick" data-field="${field}" data-value="${value}"><b>${title}</b>${hint ? `<small>${hint}</small>` : ''}</button>`;
+  const numField = (name, label, unit, mode) => `
+          <label class="field">
+            <span class="label">${label}</span>
+            <span class="box" data-box="${name}"><input name="${name}" inputmode="${mode}" autocomplete="off" enterkeyhint="next" value="${intro[name] == null ? '' : esc(fmtDec(intro[name]))}" aria-describedby="err-${name}"><i>${unit}</i></span>
+          </label>`;
+  // Кнопка «Дальше» - сразу под полями: внизу экрана её закрыла бы клавиатура.
+  const form = (fields, errors) => `
+      <form id="intro-form" class="intro-body" novalidate>
+        ${fields}
+        ${errors.map(f => `<p class="err" id="err-${f}"></p>`).join('')}
+        <button class="btn primary wide" type="submit">Дальше</button>
+      </form>`;
+  const picks = buttons => `
+      <div class="intro-body">${buttons}</div>`;
+
+  let title, body;
+  if (step === 0) {
+    title = 'Расчёт нормы';
+    body = picks(pick('sex', 'male', 'Мужской') + pick('sex', 'female', 'Женский'));
+  } else if (step === 1) {
+    title = 'Сколько тебе лет?';
+    body = form(numField('age', 'Возраст', 'лет', 'numeric'), ['age']);
+  } else if (step === 2) {
+    title = 'Рост и вес';
+    body = form(`<div class="row2">${numField('height', 'Рост', 'см', 'decimal')}${numField('weight', 'Вес', 'кг', 'decimal')}</div>`, ['height', 'weight']);
+  } else if (step === 3) {
+    title = 'Сколько двигаешься?';
+    body = picks(ACTIVITY.map(a => pick('activity', a.id, a.title, a.hint)).join(''));
+  } else {
+    title = 'Какая цель?';
+    const loss = canSuggestLoss(intro);
+    const hints = {
+      lose: `На ${pct(1 - GOALS.lose.factor)}% меньше расхода`,
+      maintain: 'Норма равна расходу',
+      gain: `На ${pct(GOALS.gain.factor - 1)}% больше расхода`
+    };
+    const goals = Object.entries(GOALS).filter(([id]) => loss.ok || id !== 'lose');
+    body = picks(goals.map(([id, g]) => pick('goal', id, g.title, hints[id])).join('')) +
+      (loss.ok ? '' : `<p class="note">${LOSS_NOTE[loss.reason]}</p>`);
+  }
+
+  return `
+  <main class="screen sheet">
+    <header class="sheet-top">
+      ${depth > 0 ? '<button class="chip" type="button" data-act="back">← Назад</button>' : '<span></span>'}
+      <button class="chip" type="button" data-act="intro-skip">Пропустить</button>
+    </header>
+    <h1 class="p-name">${title}</h1>
+    <p class="lead num">${step === 0 ? `${INTRO_STEPS.length} коротких вопросов. Первый - твой пол.` : `Вопрос ${step + 1} из ${INTRO_STEPS.length}`}</p>
+    ${body}
+    ${step === 0 && needsIntro(data) ? '<p class="note intro-foot">Ответы и записи остаются только на этом телефоне. Есть копия из приложения? <button class="link" type="button" data-act="backup-load">Восстановить из файла</button></p>' : ''}
+  </main>`;
+}
+
+function nextIntroStep() {
+  if (introStep < INTRO_STEPS.length - 1) {
+    introStep += 1;
+    push('intro', { step: introStep });
+    return;
+  }
+  saveProfile(Object.fromEntries(PROFILE_FIELDS.map(f => [f, intro[f] ?? null])));
+  // Сразу на главный: норма там крупно, кнопка «Добавить» - на привычном месте.
+  backToMain();
+  toast(`Твоя норма - ${fmt(calcNorm(data.profile).kcal)} ккал в день. Расчёт примерный.`, 5000);
+}
+
+function submitIntro(form) {
+  const fields = INTRO_STEPS[introStep];
+  for (const f of fields) intro[f] = parseNumber(form.elements.namedItem(f).value);
+  const errors = stepErrors(intro, introStep);
+  showErrors(fields, errors);
+  const bad = fields.find(f => errors[f]);
+  if (bad) form.elements.namedItem(bad).focus();
+  else nextIntroStep();
+}
+
+function skipIntro() {
+  data.introSkipped = true;
+  persist();
+  backToMain();
+}
+
 /* ---------- Профиль ---------- */
 
 function profileView(p) {
@@ -1408,7 +1519,6 @@ function profileView(p) {
       </label>`;
   return `
   <main class="screen">
-    ${hasProfile() ? '' : '<div class="sheet-top"><button class="chip" type="button" data-act="back">← Назад</button></div>'}
     <header>
       <h1>Профиль</h1>
       <p class="lead">Нужен, чтобы посчитать норму. Данные хранятся только на этом телефоне.</p>
@@ -1488,6 +1598,12 @@ function submitProfile(form) {
     if (input && input.type !== 'radio') input.focus({ preventScroll: true });
     return;
   }
+  saveProfile(p);
+  screen = 'norm';
+  render();
+}
+
+function saveProfile(p) {
   const old = data.profile ?? {};
   data.profile = {
     ...p,
@@ -1498,8 +1614,6 @@ function submitProfile(form) {
   // Новый вес в профиле - это и взвешивание за сегодня: оно попадёт в график.
   if (old.weight !== p.weight) data.weights = addWeight(data.weights, { date: dayKey(), kg: p.weight });
   persist();
-  screen = 'norm';
-  render();
 }
 
 /* ---------- Норма ---------- */
@@ -1624,6 +1738,7 @@ document.addEventListener('submit', e => {
   else if (e.target.id === 'product-form') submitProduct();
   else if (e.target.id === 'dish-form') submitDish();
   else if (e.target.id === 'weight-form') submitWeight(e.target);
+  else if (e.target.id === 'intro-form') submitIntro(e.target);
 });
 
 function onFieldChange(e) {
@@ -1694,7 +1809,12 @@ document.addEventListener('click', e => {
     screen = 'profile';
     render();
   } else if (act === 'setup') {
-    push('profile');
+    openIntro();
+  } else if (act === 'intro-pick') {
+    intro[el.dataset.field] = el.dataset.value;
+    nextIntroStep();
+  } else if (act === 'intro-skip') {
+    skipIntro();
   } else if (act === 'done') {
     backToMain();
   } else if (act === 'norm') {

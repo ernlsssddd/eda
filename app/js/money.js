@@ -11,6 +11,10 @@ export const MAX_PACK_COUNT = 1000;
 // Тенге - целыми.
 export const roundTenge = x => Math.round(x);
 
+// Пользуется ли человек деньгами: задал бюджет или хоть раз записал цену. Нет - деньги не показываем.
+export const usesMoney = (entries, budgetWeek) =>
+  Number.isFinite(budgetWeek) || entries.some(e => Number.isFinite(e.price));
+
 // Цена упаковки: {price, grams, count, unit, date}. Упаковка - в граммах или в штуках (яйца - 10 шт).
 export function makePackPrice({ price, amount, unit = null, now = new Date() }) {
   return {

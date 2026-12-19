@@ -3,13 +3,21 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  costFor, dishCost, makePackPrice, packRate, priceRate, validatePackPrice, validatePrice
+  costFor, dishCost, makePackPrice, packRate, priceRate, usesMoney, validatePackPrice, validatePrice
 } from '../app/js/money.js';
 import { makeEntry, updateEntry } from '../app/js/food.js';
 import { daySummary, remaining, weekSpent } from '../app/js/day.js';
 
 const at = (d, h = 12, m = 0) => new Date(2026, 11, d, h, m);
 const EGG = { label: 'шт', g: 50 };
+
+test('деньги показываем только тем, кто задал бюджет или записал цену', () => {
+  assert.equal(usesMoney([], null), false);
+  assert.equal(usesMoney([{ price: null }, {}], undefined), false);
+  assert.equal(usesMoney([], 15000), true);
+  assert.equal(usesMoney([], 0), true);
+  assert.equal(usesMoney([{ price: null }, { price: 0 }], null), true);
+});
 
 test('цена упаковки в граммах и в штуках, с датой ввода', () => {
   assert.deepEqual(makePackPrice({ price: 900, amount: 800, now: at(17) }),
