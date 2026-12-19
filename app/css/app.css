@@ -3,6 +3,7 @@
   --bg: #F4F1EA; --surface: #FFFFFF; --soft: #EAE5DB; --ink: #1D1B18; --muted: #736D65; --line: #E2DBCF;
   --accent: #1F6F5C; --accent-ink: #FFFFFF; --attention: #8A5A12; --track: #E5DFD4; --over: #A39A8B;
   --m-protein: #1F6F5C; --m-fat: #A86E1A; --m-carbs: #4A77A8;
+  --glass-edge: rgba(255, 255, 255, .8); --glass-shine: rgba(255, 255, 255, .9);
   --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   color-scheme: light;
 }
@@ -11,6 +12,7 @@
     --bg: #121211; --surface: #1C1C1A; --soft: #262522; --ink: #F2EFE9; --muted: #A19B92; --line: #302F2B;
     --accent: #5FC1A4; --accent-ink: #0D1915; --attention: #E3B566; --track: #2B2A27; --over: #6F695F;
     --m-protein: #5FC1A4; --m-fat: #E3B566; --m-carbs: #86AEDB;
+    --glass-edge: rgba(255, 255, 255, .13); --glass-shine: rgba(255, 255, 255, .14);
     color-scheme: dark;
   }
 }
@@ -18,6 +20,7 @@
   --bg: #121211; --surface: #1C1C1A; --soft: #262522; --ink: #F2EFE9; --muted: #A19B92; --line: #302F2B;
   --accent: #5FC1A4; --accent-ink: #0D1915; --attention: #E3B566; --track: #2B2A27; --over: #6F695F;
     --m-protein: #5FC1A4; --m-fat: #E3B566; --m-carbs: #86AEDB;
+  --glass-edge: rgba(255, 255, 255, .13); --glass-shine: rgba(255, 255, 255, .14);
   color-scheme: dark;
 }
 
@@ -69,7 +72,15 @@ legend, .label { display: block; margin: 0 0 8px; padding: 0; font-size: 15px; f
 .seg label:has(input:focus-visible), .opts label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* ---------- Кнопки внизу, под большим пальцем ---------- */
-.bar { position: fixed; z-index: 10; left: 0; right: 0; bottom: 0; display: flex; gap: 10px; max-width: 480px; margin: 0 auto; padding: 28px 16px calc(16px + env(safe-area-inset-bottom)); background: linear-gradient(to bottom, transparent, var(--bg) 38%); }
+/* Матовое стекло (макет А, designs/glass.html): капсула, под которой видно прокручивающийся список. */
+.bar { position: fixed; z-index: 10; left: 12px; right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); display: flex; gap: 10px; max-width: 456px; margin: 0 auto; padding: 10px; border: 1px solid var(--glass-edge); border-radius: 34px; background: color-mix(in srgb, var(--surface) 34%, transparent); -webkit-backdrop-filter: blur(12px) saturate(180%); backdrop-filter: blur(12px) saturate(180%); box-shadow: inset 0 1px 0 var(--glass-shine), 0 10px 34px rgba(0, 0, 0, .2); }
+.bar .btn { border-radius: 25px; }
+/* Узкий телефон: две кнопки в капсуле должны помещаться. */
+@media (max-width: 374px) { .bar .btn:not(.cta) { padding: 0 12px; font-size: 16px; } }
+/* Браузер без размытия: панель сплошная, чтобы кнопки не смешивались с текстом под ними. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .bar { background: var(--surface); }
+}
 .btn { flex: 1; height: 60px; padding: 0 18px; border: 0; border-radius: 20px; font-size: 18px; font-weight: 700; cursor: pointer; transition: transform .1s; }
 .btn:active { transform: scale(.98); }
 .btn.primary { background: var(--accent); color: var(--accent-ink); }
