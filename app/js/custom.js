@@ -6,6 +6,7 @@ export const MAX_NAME = 60;
 export const MAX_KCAL = 900;
 export const MAX_PARTS = 50;
 export const MAX_DISH_GRAMS = 50000;
+export const MAX_SERVINGS = 100;
 
 const cleanName = s => String(s ?? '').replace(/\s+/g, ' ').trim();
 const inRange = (v, min, max) => Number.isFinite(v) && v >= min && v <= max;
@@ -86,7 +87,7 @@ export function dishNutrition(parts, cookedGrams = null) {
   return { rawGrams: round1(rawGrams), grams: round1(grams), total, per100 };
 }
 
-export function validateDish({ name, parts, cookedGrams }) {
+export function validateDish({ name, parts, cookedGrams, servings = null }) {
   const errors = {};
   const nErr = nameError(name, 'блюдо');
   if (nErr) errors.name = nErr;
@@ -95,10 +96,20 @@ export function validateDish({ name, parts, cookedGrams }) {
   if (cookedGrams != null && !inRange(cookedGrams, 1, MAX_DISH_GRAMS)) {
     errors.cookedGrams = `Вес готового блюда: от 1 до ${MAX_DISH_GRAMS.toLocaleString('ru-RU')} г. Или оставь пустым.`;
   }
+  if (servings != null && !(Number.isInteger(servings) && inRange(servings, 1, MAX_SERVINGS))) {
+    errors.servings = `Порций: целое число от 1 до ${MAX_SERVINGS}. Или оставь пустым.`;
+  }
   return { ok: !Object.keys(errors).length, errors };
 }
 
-export function makeDish({ name, parts, cookedGrams = null }, { id, now = new Date(), old = null }) {
+// Порции блюда записываются как штуки: порция и (если их несколько) всё блюдо. Граммы остаются.
+export function dishUnits(grams, servings) {
+  if (!servings) return [];
+  const one = { label: 'порция', g: round1(grams / servings) };
+  return servings > 1 ? [one, { label: 'блюдо', g: grams }] : [one];
+}
+
+export function makeDish({ name, parts, cookedGrams = null, servings = null }, { id, now = new Date(), old = null }) {
   const n = dishNutrition(parts, cookedGrams);
   return {
     id: old?.id ?? id,
@@ -109,7 +120,8 @@ export function makeDish({ name, parts, cookedGrams = null }, { id, now = new Da
     rawGrams: n.rawGrams,
     cookedGrams: cookedGrams || null,
     parts: parts.map(p => ({ ...p, unit: p.unit ? { ...p.unit } : null, per100: { ...p.per100 } })),
-    units: [],
+    servings: servings || null,
+    units: dishUnits(n.grams, servings),
     createdAt: old?.createdAt ?? now.toISOString(),
     updatedAt: now.toISOString()
   };

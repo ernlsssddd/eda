@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  dishNutrition, energyMismatch, makeCustomProduct, makeDish, makePart, validateCustomProduct, validateDish
+  dishNutrition, dishUnits, energyMismatch, makeCustomProduct, makeDish, makePart, validateCustomProduct, validateDish
 } from '../app/js/custom.js';
 import { costFor, makePackPrice, priceRate } from '../app/js/money.js';
 import { makeEntry, searchProducts } from '../app/js/food.js';
@@ -106,4 +106,17 @@ test('блюдо: запись порции, стоимость по ценам 
   // Свои продукты ищутся вместе с базой, при равенстве - выше базы.
   const base = [{ id: 'u1', name: 'Плов с курицей' }];
   assert.deepEqual(searchProducts([dish, ...base], 'плов').map(p => p.id), ['d1', 'u1']);
+});
+
+test('порции блюда: одна порция и всё блюдо, граммы остаются', () => {
+  assert.deepEqual(dishUnits(1000, 4), [{ label: 'порция', g: 250 }, { label: 'блюдо', g: 1000 }]);
+  assert.deepEqual(dishUnits(300, 1), [{ label: 'порция', g: 300 }]);
+  assert.deepEqual(dishUnits(1000, null), []);
+});
+
+test('порций в блюде - целое от 1 до 100 или пусто', () => {
+  const parts = [{ name: 'Рис', grams: 100, per100: { kcal: 300, protein: 7, fat: 1, carbs: 70 } }];
+  const check = servings => validateDish({ name: 'Плов дома', parts, cookedGrams: null, servings });
+  for (const ok of [null, 1, 4, 100]) assert.ok(check(ok).ok, String(ok));
+  for (const bad of [0, 2.5, 101, -1, NaN]) assert.ok(check(bad).errors.servings, String(bad));
 });

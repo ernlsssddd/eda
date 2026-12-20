@@ -155,3 +155,28 @@ test('быстрая запись в копии: калорий может не 
     assert.equal(parseBackup(makeBackup(copy)).ok, false);
   }
 });
+
+test('порции блюда переживают копию, мусор вместо числа порций - отказ', () => {
+  const per100 = { kcal: 100, protein: 1, fat: 1, carbs: 1 };
+  const dish = servings => ({
+    id: 'c-1', kind: 'dish', name: 'Суп', ...per100, servings,
+    units: [{ label: 'порция', g: 250 }], parts: [{ name: 'Рис', grams: 250, per100 }]
+  });
+  const ok = parseBackup(makeBackup({ custom: [dish(4)] }));
+  assert.ok(ok.ok);
+  assert.equal(ok.data.custom[0].servings, 4);
+  assert.equal(parseBackup(makeBackup({ custom: [dish('много')] })).ok, false);
+});
+
+test('каждый модуль приложения берёт только то, что другой модуль отдаёт', async () => {
+  const { readFileSync, readdirSync } = await import('node:fs');
+  const dir = new URL('../app/js/', import.meta.url);
+  const src = f => readFileSync(new URL(f, dir), 'utf8');
+  for (const f of readdirSync(dir)) {
+    for (const m of src(f).matchAll(/^import \{([\s\S]*?)\} from '\.\/([^']+)';/gm)) {
+      for (const name of m[1].split(',').map(s => s.trim()).filter(Boolean)) {
+        assert.match(src(m[2]), new RegExp(`^export (async )?(const|let|function) ${name}(?![\\w$])`, 'm'), `${f}: ${name} из ${m[2]}`);
+      }
+    }
+  }
+});

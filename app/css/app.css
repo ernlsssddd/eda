@@ -8,20 +8,13 @@
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
+  :root {
     --bg: #121211; --surface: #1C1C1A; --soft: #262522; --ink: #F2EFE9; --muted: #A19B92; --line: #302F2B;
     --accent: #5FC1A4; --accent-ink: #0D1915; --attention: #E3B566; --track: #2B2A27; --over: #6F695F;
     --m-protein: #5FC1A4; --m-fat: #E3B566; --m-carbs: #86AEDB;
     --glass-edge: rgba(255, 255, 255, .13); --glass-shine: rgba(255, 255, 255, .14);
     color-scheme: dark;
   }
-}
-:root[data-theme="dark"] {
-  --bg: #121211; --surface: #1C1C1A; --soft: #262522; --ink: #F2EFE9; --muted: #A19B92; --line: #302F2B;
-  --accent: #5FC1A4; --accent-ink: #0D1915; --attention: #E3B566; --track: #2B2A27; --over: #6F695F;
-    --m-protein: #5FC1A4; --m-fat: #E3B566; --m-carbs: #86AEDB;
-  --glass-edge: rgba(255, 255, 255, .13); --glass-shine: rgba(255, 255, 255, .14);
-  color-scheme: dark;
 }
 
 /* manipulation: двойное нажатие не приближает экран (iPhone), приближение двумя пальцами остаётся */
@@ -190,6 +183,24 @@ legend, .label { display: block; margin: 0 0 8px; padding: 0; font-size: 15px; f
 .tile2-label { font-size: 14px; font-weight: 600; color: var(--muted); }
 .tile2-num { margin: 6px 0 3px; font-size: 32px; font-weight: 800; letter-spacing: -.03em; white-space: nowrap; }
 .tile2-num span { margin-left: 4px; font-size: 17px; font-weight: 600; letter-spacing: 0; color: var(--muted); }
+.tile2-num.long { font-size: 24px; }
+.tile2-num.longer { font-size: 18px; }
+.tile2-num.long span, .tile2-num.longer span { margin-left: 2px; font-size: 14px; }
+/* Избранное на главном: один ряд, листается вбок. */
+.fav-h { margin-top: 20px; }
+.fav-row { display: flex; gap: 8px; margin: 8px -20px 0; padding: 0 20px 2px; overflow-x: auto; scrollbar-width: none; }
+.fav-row::-webkit-scrollbar { display: none; }
+.fav-chip { flex: 0 0 auto; max-width: 68%; min-height: 52px; padding: 7px 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); text-align: left; cursor: pointer; }
+.fav-chip:active { background: var(--soft); }
+.fav-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.fav-chip b, .fav-chip small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fav-chip b { font-size: 15px; font-weight: 600; }
+.fav-chip small { font-size: 13px; color: var(--muted); }
+/* Область касания у маленьких верхних кнопок - около 44×44, на вид они прежние. */
+.top-actions .chip, .sheet-top .chip, .search-top .chip, .day-arrow { position: relative; }
+.top-actions .chip::after, .sheet-top .chip::after, .search-top .chip::after { content: ""; position: absolute; inset: -4px -3px; }
+.day-arrow::after { content: ""; position: absolute; inset: 0 -4px; }
+@media (max-width: 359px) { .day-arrow::after { inset: 0 -7px; } }
 .tile2-cap { font-size: 13px; color: var(--muted); }
 .list-h { margin: 28px 0 4px; font-size: 15px; font-weight: 700; }
 .day-list { margin: 0; padding: 0; list-style: none; }
@@ -201,6 +212,11 @@ legend, .label { display: block; margin: 0 0 8px; padding: 0; font-size: 15px; f
 .dl-name small, .dl-vals small { display: block; margin-top: 3px; font-size: 13px; font-weight: 400; color: var(--muted); }
 .dl-vals { text-align: right; white-space: nowrap; font-size: 14px; color: var(--muted); }
 .dl-vals b { font-size: 16px; color: var(--ink); }
+.day-list li { display: flex; align-items: center; gap: 8px; }
+.day-list .dl-row { flex: 1; min-width: 0; }
+.dl-repeat { flex: 0 0 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; width: 52px; height: 48px; padding: 0; border: 0; border-radius: 14px; background: var(--soft); font-size: 11px; cursor: pointer; }
+.dl-repeat b { font-size: 18px; line-height: 1.1; }
+.dl-repeat:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .empty { margin: 10px 0 0; padding: 18px 16px; border: 1px dashed var(--line); border-radius: 18px; font-size: 15px; color: var(--muted); text-align: center; }
 .cta { display: flex; align-items: center; justify-content: center; gap: 10px; height: 64px; border-radius: 22px; font-size: 20px; }
 .plus { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: color-mix(in srgb, var(--accent-ink) 18%, transparent); font-size: 22px; font-weight: 600; line-height: 1; }
@@ -219,10 +235,13 @@ legend, .label { display: block; margin: 0 0 8px; padding: 0; font-size: 15px; f
 .fr-sub { display: block; margin-top: 3px; font-size: 14px; color: var(--muted); }
 .fav-hint { margin: 8px 0 0; font-size: 14px; color: var(--muted); }
 .sheet-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-top: 10px; }
+.sheet-top .chip { white-space: nowrap; }
+@media (max-width: 359px) { .sheet-top { gap: 6px; } .sheet-top .chip { padding: 0 10px; font-size: 13px; } }
 .chip.star.on { background: color-mix(in srgb, var(--accent) 16%, var(--soft)); color: var(--accent); }
 .p-name { margin: 22px 0 6px; font-size: 28px; overflow-wrap: anywhere; }
 .portion { display: grid; gap: 14px; margin-top: 22px; }
 .unit-seg label { font-size: 14px; }
+#pack-unit { margin-bottom: 8px; }
 .stepper { display: grid; grid-template-columns: 64px minmax(0, 1fr) 64px; gap: 10px; }
 .step { height: 64px; border: 0; border-radius: 18px; background: var(--soft); font-size: 30px; font-weight: 500; line-height: 1; cursor: pointer; }
 .step:active { transform: scale(.96); }
@@ -232,7 +251,7 @@ legend, .label { display: block; margin: 0 0 8px; padding: 0; font-size: 15px; f
 .p-result b { font-size: 44px; font-weight: 800; letter-spacing: -.03em; color: var(--ink); }
 .p-result span { flex-basis: 100%; font-size: 15px; }
 .presets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: -4px; }
-.presets[hidden] { display: none; }
+.presets[hidden], .seg[hidden] { display: none; }
 .presets .chip { height: 44px; padding: 0; font-variant-numeric: tabular-nums; }
 .presets .chip[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 16%, var(--soft)); color: var(--accent); }
 /* День и время правят редко - строки тихие и невысокие. */
@@ -308,6 +327,16 @@ legend, .label { display: block; margin: 0 0 8px; padding: 0; font-size: 15px; f
 .rc-sep { margin: 8px 0; border-top: 1px dashed var(--line); }
 .rc-total { font-weight: 700; }
 .rc.nomoney .rc-row { grid-template-columns: minmax(0, 1fr) 62px; }
+/* Неделя с большими суммами: столбцы шире. */
+.rc.wide .rc-row { grid-template-columns: minmax(0, 1fr) 76px 86px; }
+.rc.wide.nomoney .rc-row { grid-template-columns: minmax(0, 1fr) 76px; }
+.price-list { margin: 0; padding: 0 16px; list-style: none; }
+.price-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); }
+.pl-name { min-width: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.pl-name small { display: block; font-size: 13px; font-weight: 400; color: var(--muted); }
+.price-list .price-box { flex: 0 0 auto; width: 120px; }
+.price-help { padding: 0 16px 14px; }
+.why summary { padding: 10px 0 2px; font-size: 14px; color: var(--muted); cursor: pointer; }
 .rc-line { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 3px 0; }
 .rc-line span { min-width: 0; }
 .rc-line b { font-weight: 700; text-align: right; }

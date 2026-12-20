@@ -31,7 +31,7 @@ const goodEntry = e => isObj(e) && isDate(e.date) && goodKcal(e) &&
 const goodPart = p => isObj(p) && typeof p.name === 'string' && isNum(p.grams) && goodPer100(p.per100) && goodUnit(p.unit);
 
 const goodCustom = c => goodPer100(c) && typeof c.id === 'string' && c.id !== '' && typeof c.name === 'string' &&
-  (c.units == null || (Array.isArray(c.units) && c.units.every(u => isObj(u) && goodUnit(u)))) &&
+  (c.units == null || (Array.isArray(c.units) && c.units.every(u => isObj(u) && goodUnit(u)))) && optNum(c.servings) &&
   (c.kind !== 'dish' || (Array.isArray(c.parts) && c.parts.length > 0 && c.parts.every(goodPart)));
 
 const goodWeight = w => isObj(w) && isDate(w.date) && Number.isFinite(w.kg) && w.kg > 0;

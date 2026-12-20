@@ -345,3 +345,15 @@ test('итоги дня с быстрыми записями', () => {
   ], '2026-12-20');
   assert.deepEqual([day.kcal, day.protein, day.money, day.counted, day.noKcal, day.noMacros, day.priced], [800, 20, 1600, 2, 1, 2, 2]);
 });
+
+test('порции своего блюда пишутся по-русски', () => {
+  const text = (count, label) => portionText({ unit: { label, g: 100 }, count, grams: 100 * count });
+  assert.equal(text(1, 'порция'), '1 порция · 100 г');
+  assert.equal(text(2, 'порция'), '2 порции · 200 г');
+  assert.equal(text(0.5, 'порция'), '0,5 порции · 50 г');
+  assert.equal(text(5, 'порция'), '5 порций · 500 г');
+  assert.equal(text(11, 'порция'), `11 порций · ${(1100).toLocaleString('ru-RU')} г`);
+  assert.equal(text(1, 'блюдо'), 'всё блюдо · 100 г');
+  assert.equal(text(2, 'блюдо'), '2 блюда · 200 г');
+  assert.equal(text(2, 'шт'), '2 шт · 200 г');
+});

@@ -255,10 +255,26 @@ export function updateEntry(entry, { unit = null, count = null, grams, time, dat
 
 const fmt1 = n => Number(n).toLocaleString('ru-RU', { maximumFractionDigits: 1 });
 
+// Свои блюда с порциями: «2 порции», «всё блюдо». Штуки и ложки пишутся как есть.
+const FORMS = { порция: ['порция', 'порции', 'порций'], блюдо: ['блюдо', 'блюда', 'блюд'] };
+export const unitTitle = label => (label === 'блюдо' ? 'всё блюдо' : label);
+
+function countText(count, label) {
+  const forms = FORMS[label];
+  if (!forms) return `${fmt1(count)} ${label}`;
+  if (label === 'блюдо' && count === 1) return unitTitle(label);
+  const m10 = count % 10, m100 = count % 100;
+  let form = forms[2];
+  if (!Number.isInteger(count)) form = forms[1];
+  else if (m10 === 1 && m100 !== 11) form = forms[0];
+  else if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) form = forms[1];
+  return `${fmt1(count)} ${form}`;
+}
+
 // У быстрой записи веса может не быть - тогда пусто.
 export function portionText(e) {
   if (!Number.isFinite(e.grams)) return '';
-  if (e.unit && Number.isFinite(e.count)) return `${fmt1(e.count)} ${e.unit.label} · ${fmt1(e.grams)} г`;
+  if (e.unit && Number.isFinite(e.count)) return `${countText(e.count, e.unit.label)} · ${fmt1(e.grams)} г`;
   return `${fmt1(e.grams)} г`;
 }
 
