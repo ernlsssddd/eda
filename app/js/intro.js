@@ -1,7 +1,8 @@
 // Анкета по шагам при первом открытии: что спрашиваем и когда показываем.
 import { validateProfile } from './norm.js';
 
-export const INTRO_STEPS = [['sex'], ['age'], ['height', 'weight'], ['activity'], ['goal']];
+// Последний шаг (бюджет) необязателен: его можно оставить пустым.
+export const INTRO_STEPS = [['sex'], ['age'], ['height', 'weight'], ['activity'], ['goal'], ['budgetWeek']];
 
 // Показываем только тому, кто ничего ещё не записывал и не нажимал «Пропустить».
 export const needsIntro = data => !data.introSkipped && !data.profile &&

@@ -19,6 +19,9 @@ export function isDate(key) {
   return typeof key === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(key) && fromUTC(toUTC(key)) === key;
 }
 
+// Какой день показан на главном: выбранный прошлый, иначе сегодня. Будущие не показываем.
+export const pickDay = (selected, today = dayKey()) => (isDate(selected) && selected < today ? selected : today);
+
 // 0 - понедельник ... 6 - воскресенье.
 export function weekdayIndex(key) {
   return (toUTC(key).getUTCDay() + 6) % 7;
@@ -48,7 +51,9 @@ export function daySummary(entries, key) {
     carbs: s.carbs + num(e.carbs),
     money: s.money + num(e.price)
   }), { kcal: 0, protein: 0, fat: 0, carbs: 0, money: 0 });
-  return { items, ...totals };
+  // Сколько записей с известной ценой: 0 ₸ - тоже цена, «не вписана» - нет.
+  const priced = items.filter(e => Number.isFinite(e.price)).length;
+  return { items, priced, ...totals };
 }
 
 // Сколько потрачено за неделю (понедельник - воскресенье), в которую входит день key.

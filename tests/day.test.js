@@ -2,7 +2,7 @@
 // Все записи здесь вымышленные.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dayKey, daySummary, isSunday, macroProgress, remaining, weekRange, weekSpent, weekdayIndex } from '../app/js/day.js';
+import { dayKey, daySummary, isSunday, macroProgress, pickDay, remaining, weekRange, weekSpent, weekdayIndex } from '../app/js/day.js';
 
 const e = (date, time, kcal, protein, price = null) => ({ date, time, name: 'еда', kcal, protein, fat: 1, carbs: 1, price });
 
@@ -40,6 +40,26 @@ test('итог дня: только записи этого дня, по вре�
   assert.equal(d.kcal, 1810);
   assert.equal(d.protein, 70);
   assert.equal(d.money, 3900);
+});
+
+test('на главном - выбранный прошлый день, будущий не бывает', () => {
+  assert.equal(pickDay(null, '2026-12-17'), '2026-12-17');
+  assert.equal(pickDay('2026-12-15', '2026-12-17'), '2026-12-15');
+  assert.equal(pickDay('2026-12-17', '2026-12-17'), '2026-12-17');
+  assert.equal(pickDay('2026-12-18', '2026-12-17'), '2026-12-17'); // часовой пояс сдвинулся назад
+  assert.equal(pickDay('2026-02-31', '2026-12-17'), '2026-12-17');
+});
+
+test('записи с ценой: 0 ₸ - тоже цена, пустая - нет', () => {
+  const d = daySummary([
+    e('2026-12-17', '10:00', 100, 1, 0),
+    e('2026-12-17', '11:00', 100, 1, 500),
+    e('2026-12-17', '12:00', 100, 1, null),
+    e('2026-12-17', '13:00', 100, 1)
+  ], '2026-12-17');
+  assert.equal(d.priced, 2);
+  assert.equal(d.items.length, 4);
+  assert.equal(d.money, 500);
 });
 
 test('пустой день - нули', () => {

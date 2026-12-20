@@ -21,10 +21,20 @@ test('на шаге проверяются только его вопросы', 
 });
 
 test('похудение не проходит младше 18 лет и при низком ИМТ', () => {
-  const goalStep = INTRO_STEPS.length - 1;
+  const goalStep = INTRO_STEPS.findIndex(fields => fields.includes('goal'));
   assert.deepEqual(stepErrors(adult, goalStep), {});
   assert.deepEqual(Object.keys(stepErrors({ ...adult, age: 17 }, goalStep)), ['goal']);
   assert.deepEqual(Object.keys(stepErrors({ ...adult, weight: 55 }, goalStep)), ['goal']);
+});
+
+test('бюджет - последний шаг и по желанию: пусто можно, мусор и минус нельзя', () => {
+  const step = INTRO_STEPS.length - 1;
+  assert.deepEqual(INTRO_STEPS[step], ['budgetWeek']);
+  assert.deepEqual(stepErrors(adult, step), {});
+  assert.deepEqual(stepErrors({ ...adult, budgetWeek: null }, step), {});
+  assert.deepEqual(stepErrors({ ...adult, budgetWeek: 21000 }, step), {});
+  assert.deepEqual(Object.keys(stepErrors({ ...adult, budgetWeek: NaN }, step)), ['budgetWeek']);
+  assert.deepEqual(Object.keys(stepErrors({ ...adult, budgetWeek: -1 }, step)), ['budgetWeek']);
 });
 
 test('дальше первого неотвеченного вопроса не пускаем', () => {

@@ -60,7 +60,8 @@ export function backupStats(data = {}) {
     custom: Array.isArray(data.custom) ? data.custom.length : 0,
     weights: Array.isArray(data.weights) ? data.weights.length : 0,
     prices: isObj(data.prices) ? Object.keys(data.prices).length : 0,
-    hasProfile: isObj(data.profile)
+    // Бюджет без анкеты тоже лежит в profile, но это ещё не профиль.
+    hasProfile: isObj(data.profile) && data.profile.sex != null
   };
 }
 

@@ -133,3 +133,11 @@ test('копия из того, что пишет само приложение,
   assert.equal(r.ok, true);
   assert.deepEqual(r.data, JSON.parse(JSON.stringify(data)));
 });
+
+test('бюджет без анкеты переживает копию и не считается профилем', () => {
+  const data = { ...sample(), profile: { budgetWeek: 21000 } };
+  const r = parseBackup(makeBackup(data, new Date(2026, 11, 20, 12, 0)));
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.data.profile, { budgetWeek: 21000 });
+  assert.equal(r.stats.hasProfile, false);
+});

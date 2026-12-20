@@ -65,6 +65,37 @@ test('дни до начала пользования не считаем в «�
   assert.equal(all.daysTracked, 7);
 });
 
+test('записи из будущего (сменили часовой пояс) не искажают средние и число дней', () => {
+  const entries = [e('2026-12-18', 500, 20, 900)]; // «завтрашняя» запись
+  const s = weekSummary({ entries, key: '2026-12-17', today: '2026-12-17', since: '2026-12-18' });
+  assert.equal(s.daysTracked, 1);     // не «1 из 0»
+  assert.equal(s.daysWithEntries, 0);
+  assert.equal(s.kcalAvg, null);
+  assert.equal(s.moneyAvg, null);
+  assert.equal(s.kcal, 500);          // но в строке дня и в сумме она есть
+  assert.equal(s.money, 900);
+  const mixed = weekSummary({ entries: [e('2026-12-15', 2000, 80), ...entries], key: '2026-12-17', today: '2026-12-17', since: '2026-12-15' });
+  assert.equal(mixed.kcalAvg, 2000);
+  assert.equal(mixed.daysWithEntries, 1);
+  assert.equal(mixed.daysTracked, 3);
+});
+
+test('полнота цен, деньги в среднем за день с ценами и сколько дней осталось', () => {
+  const entries = [
+    e('2026-12-14', 500, 10, 1000),
+    e('2026-12-14', 500, 10),          // без цены
+    e('2026-12-15', 500, 10),          // день совсем без цен в среднее не идёт
+    e('2026-12-16', 500, 10, 0),       // 0 ₸ - цена известна
+    e('2026-12-17', 500, 10, 2000)
+  ];
+  const s = weekSummary({ entries, key: '2026-12-17', today: '2026-12-17' });
+  assert.equal(s.entriesCount, 5);
+  assert.equal(s.pricedCount, 3);
+  assert.equal(s.moneyAvg, 1000);      // (1000 + 0 + 2000) / 3
+  assert.equal(s.daysLeft, 4);         // чт, пт, сб, вс
+  assert.equal(weekSummary({ entries, key: '2026-12-17', today: '2026-12-25' }).daysLeft, 0);
+});
+
 test('пустая неделя: средних нет, деньги 0', () => {
   const s = weekSummary({ entries: [], weights: [], key: '2026-12-17', today: '2026-12-17' });
   assert.equal(s.kcalAvg, null);

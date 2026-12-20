@@ -4,14 +4,14 @@ import {
   ACTIVITY, FAT_SHARE, GOALS, LIMITS, MAX_DEFICIT, PROTEIN_MAX_SHARE, PROTEIN_PER_KG,
   calcNorm, canSuggestLoss, carryManual, parseNumber, validateManual, validateProfile
 } from './norm.js';
-import { dayKey, daySummary, isSunday, macroProgress, remaining, weekRange, weekSpent } from './day.js';
+import { dayKey, daySummary, isDate, isSunday, macroProgress, pickDay, remaining, weekRange, weekSpent } from './day.js';
 import { KEY, applyChange, emptyData, readData, writeData } from './storage.js';
 import {
-  defaultPortion, findProduct, gramsFor, lastPortion, makeEntry, normalize, nutrientsFor,
+  defaultPortion, findProduct, gramsFor, isCookedGrain, lastPortion, makeEntry, normalize, nutrientsFor,
   portionText, recentProductIds, searchProducts, stepAmount, timeOf, updateEntry, validatePortion
 } from './food.js';
 import { PRODUCTS, SOURCE } from './products.js';
-import { costFor, dishCost, makePackPrice, packRate, priceRate, repackPieces, usesMoney, validatePackPrice, validatePrice } from './money.js';
+import { costFor, dishCost, makePackPrice, packRate, perDayLeft, priceRate, repackPieces, usesMoney, validatePackPrice, validatePrice } from './money.js';
 import {
   dishNutrition, energyMismatch, makeCustomProduct, makeDish, makePart, validateCustomProduct, validateDish
 } from './custom.js';
@@ -67,8 +67,47 @@ let draft = null;
 let depth = 0;
 history.replaceState({ d: 0 }, '');
 
+/* ---------- Какой день показан на главном ---------- */
+
+// Прошлый день, открытый на главном; null - сегодня. Пока открыт прошлый день, в истории лежит
+// один шаг «day»: системная кнопка «назад» возвращает к сегодняшнему.
+let viewDay = null;
+const shownDay = () => pickDay(viewDay, dayKey());
+const baseDepth = () => (viewDay ? 1 : 0);
+
+function openDay(key) {
+  if (key >= dayKey()) return goToday();
+  viewDay = key;
+  if (depth === 0) {
+    depth = 1;
+    history.pushState({ d: 1, s: 'day' }, '');
+  } else if (history.state?.s === 'week') {
+    if (depth > 1) return goBack(1, 'main'); // неделю открыли из прошлого дня: его шаг уже есть
+    history.replaceState({ d: 1, s: 'day' }, '');
+  }
+  screen = 'main';
+  render();
+}
+
+function goToday() {
+  viewDay = null;
+  if (depth > 0) history.go(-depth);
+  depth = 0;
+  screen = 'main';
+  render();
+}
+
+// «вчера» или «18 декабря»: в середине фразы. short - для кнопок: «18 дек».
+function dayWord(key, short = false) {
+  if (key === addDays(dayKey(), -1)) return 'вчера';
+  const d = keyToDate(key);
+  const year = d.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' };
+  return d.toLocaleDateString('ru-RU', { day: 'numeric', month: short ? 'short' : 'long', ...year }).replace(' г.', '').replace('.', '');
+}
+
 // keepScroll - не прыгать наверх (например, после записи веса внизу экрана «Неделя»).
 function render(keepScroll = false) {
+  if (viewDay && viewDay >= dayKey()) viewDay = null; // сменили часовой пояс или часы
   const views = {
     main: mainView, norm: normView, profile: profileView, add: addView, portion: portionView,
     product: productView, dish: dishView, week: weekView, restore: restoreView, intro: introView, broken: brokenView
@@ -107,22 +146,30 @@ function goBack(n, target) {
   render();
 }
 
+// К главному: к сегодняшнему дню или к открытому прошлому.
 function backToMain() {
-  if (depth > 0) history.go(-depth);
-  depth = 0;
+  const base = baseDepth();
+  if (depth > base) {
+    history.go(base - depth);
+    depth = base;
+  }
   screen = 'main';
   render();
 }
 
 window.addEventListener('popstate', e => {
   depth = e.state?.d ?? 0;
+  if (!depth) viewDay = null; // начало истории - всегда сегодня
   const s = e.state?.s;
   ui.forDish = Boolean(e.state?.forDish);
   if (s === 'add') ui.query = e.state.q ?? '';
   if (s === 'add') screen = 'add';
   else if (s === 'portion' && ui.product) screen = 'portion';
   else if ((s === 'product' || s === 'dish') && draft?.kind === s) screen = s;
+  else if (s === 'day') screen = 'main';
   else if (s === 'week') screen = 'week';
+  else if (s === 'norm' && hasProfile()) screen = 'norm';
+  else if (s === 'profile') screen = 'profile';
   else if (s === 'restore' && restoreFile) screen = 'restore';
   else if (s === 'intro' && !hasProfile()) { // норма уже есть - старый шаг из истории не показываем
     introStep = e.state.step;
@@ -130,7 +177,7 @@ window.addEventListener('popstate', e => {
   } else {
     // Самое начало истории: у нового человека это первый вопрос анкеты.
     introStep = 0;
-    screen = needsIntro(data) ? 'intro' : 'main'; // «вперёд» на «Профиль» не возвращает
+    screen = needsIntro(data) ? 'intro' : 'main';
   }
   render();
 });
@@ -141,17 +188,24 @@ const capitalize = s => s.charAt(0).toUpperCase() + s.slice(1);
 
 function mainView(p) {
   const today = dayKey();
+  const shown = shownDay();
+  const past = shown !== today;
+  // «вчера», «18 декабря» или «сегодня».
+  const when = past ? dayWord(shown) : 'сегодня';
   // Без анкеты показываем только съеденное и потраченное: никакой нормы «по умолчанию».
   const n = hasProfile() ? calcNorm(p) : null;
-  const day = daySummary(data.entries, today);
+  const day = daySummary(data.entries, shown);
+  const week = weekRange(today);
+  const weekEntries = data.entries.filter(e => e.date >= week.start && e.date <= week.end);
   const spent = weekSpent(data.entries, today);
   const left = n ? remaining({ norm: n, day, budgetWeek: p.budgetWeek, spentWeek: spent }) : null;
-  const mLeft = left?.money == null ? null : Math.round(left.money);
-  // На узком телефоне день недели короче («Чт, 17 декабря»), чтобы шапка с двумя кнопками влезала в строку.
-  const now = new Date();
-  const dayMonth = now.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
-  const dateTitle = `<span class="long">${capitalize(now.toLocaleDateString('ru-RU', { weekday: 'long' }))}, ${dayMonth}</span>` +
-    `<span class="short">${WEEKDAYS[(now.getDay() + 6) % 7]}, ${dayMonth}</span>`;
+  const mLeft = Number.isFinite(p.budgetWeek) ? Math.round(p.budgetWeek - spent) : null;
+  // На узком телефоне дата короче («Чт, 17 дек»), чтобы стрелки и две кнопки влезали в строку.
+  const date = keyToDate(shown);
+  const dayMonth = date.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
+  const shortMonth = date.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }).replace('.', '');
+  const dateTitle = `<span class="long">${capitalize(date.toLocaleDateString('ru-RU', { weekday: 'long' }))}, ${dayMonth}</span>` +
+    `<span class="short">${WEEKDAYS[(date.getDay() + 6) % 7]}, ${shortMonth}</span>`;
 
   const tile = (label, value, unit, cap) => `
       <div class="tile2">
@@ -177,8 +231,11 @@ function mainView(p) {
       const g = Math.round(m.left);
       return [m.key, g < 0 ? `+${fmt(-g)}` : fmt(g)];
     }));
+    const kicker = past
+      ? (over ? `Норма за ${when} набрана` : `Осталось от нормы за ${when}`)
+      : (over ? 'Норма на сегодня набрана' : 'Осталось на сегодня');
     hero = `
-      <div class="kicker">${over ? 'Норма на сегодня набрана' : 'Осталось на сегодня'}</div>
+      <div class="kicker">${kicker}</div>
       <div class="hero-row">
         <div class="huge${bigText.length > 5 ? ' long' : ''}"><b class="num">${bigText}</b><span>ккал${over ? ' сверх' : ''}</span></div>
         ${macroRing(progress)}
@@ -187,20 +244,24 @@ function mainView(p) {
       <div class="cap num">съедено ${fmt(day.kcal)} из ${fmt(n.kcal)}</div>`;
   } else {
     macros = macroTile('Съедено', Object.keys(MACRO_NAMES).map(key => [key, fmt(day[key])]));
-    const fresh = !data.profile && !data.entries.length && !data.custom.length && !data.weights.length;
+    const fresh = !hasProfile() && !data.entries.length && !data.custom.length && !data.weights.length;
     hero = `
-      <div class="kicker">Съедено сегодня</div>
+      <div class="kicker">Съедено ${past ? `за ${when}` : 'сегодня'}</div>
       <div class="huge"><b class="num">${fmt(day.kcal)}</b><span>ккал</span></div>
       <button class="btn secondary wide" type="button" data-act="setup">Посчитать мою норму</button>
       <p class="note">С нормой видно, сколько осталось на день.</p>
       ${fresh ? '<p class="lead restore-hint">Всё хранится только на этом телефоне. Есть копия из приложения? <button class="link" type="button" data-act="backup-load">Восстановить из файла</button></p>' : ''}`;
   }
-  const withMoney = usesMoney(data.entries, n ? p.budgetWeek : null);
+  const withMoney = usesMoney(data.entries, p.budgetWeek);
+  // Не у всех записей есть цена - так и пишем: сумма неполная.
+  const coverage = (priced, count) => (priced < count ? `<br>цены: ${priced} из ${count}` : '');
+  const weekCoverage = coverage(weekEntries.filter(e => Number.isFinite(e.price)).length, weekEntries.length);
   let moneyTile;
   if (!withMoney) moneyTile = '';
-  else if (mLeft == null) moneyTile = tile('Деньги', fmt(spent), '₸', 'потрачено за неделю');
-  else if (mLeft >= 0) moneyTile = tile('Деньги', fmt(mLeft), '₸', isSunday(today) ? 'до конца недели' : 'до воскресенья');
-  else moneyTile = tile('Деньги', `+${fmt(-mLeft)}`, '₸', 'сверх недели');
+  else if (past) moneyTile = tile('Деньги', fmt(day.money), '₸', `за этот день${coverage(day.priced, day.items.length)}`);
+  else if (mLeft == null) moneyTile = tile('Деньги', fmt(spent), '₸', `порции за неделю${weekCoverage}`);
+  else if (mLeft >= 0) moneyTile = tile('Деньги', fmt(mLeft), '₸', `${isSunday(today) ? 'до конца недели' : 'до воскресенья'}${weekCoverage}`);
+  else moneyTile = tile('Деньги', `+${fmt(-mLeft)}`, '₸', `сверх недели${weekCoverage}`);
 
   const list = day.items.length
     ? `<ul class="day-list">${day.items.map(e => `
@@ -209,7 +270,7 @@ function mainView(p) {
           <span class="dl-name">${esc(e.name ?? '')}${Number.isFinite(e.grams) ? `<small>${esc(portionText(e))}</small>` : ''}</span>
           <span class="dl-vals"><b class="num">${fmt(e.kcal)}</b> ккал${Number.isFinite(e.price) ? `<small class="num">${fmt(e.price)} ₸</small>` : ''}</span>
         </button></li>`).join('')}</ul>`
-    : '<p class="empty">Пока ничего не записано. Нажми «Добавить» внизу.</p>';
+    : `<p class="empty">${past ? 'За этот день ничего не записано.' : 'Пока ничего не записано.'} Нажми «Добавить» внизу.</p>`;
 
   const favs = favoriteProducts();
   const favBlock = favs.length
@@ -219,20 +280,25 @@ function mainView(p) {
   return `
   <main class="screen">
     <header class="main-top">
-      <div class="main-date">${dateTitle}</div>
+      <div class="day-nav">
+        <button class="day-arrow" type="button" data-act="day-prev" aria-label="День раньше">‹</button>
+        <div class="main-date">${dateTitle}</div>
+        <button class="day-arrow" type="button" data-act="day-next" aria-label="День позже"${past ? '' : ' disabled'}>›</button>
+      </div>
       <div class="top-actions">
         <button class="chip" type="button" data-act="week">Неделя</button>
         ${n ? '<button class="chip" type="button" data-act="norm">Норма</button>' : ''}
       </div>
     </header>
+    ${past ? `<div class="past-bar"><span>Открыт прошлый день: ${when}</span><button class="chip" type="button" data-act="today">Сегодня</button></div>` : ''}
     <section class="main-hero">${hero}
     </section>
     <section class="tiles2${withMoney ? '' : ' solo'}">${macros}${moneyTile}</section>
-    <h2 class="list-h">Сегодня</h2>
+    <h2 class="list-h">${past ? capitalize(when) : 'Сегодня'}</h2>
     ${list}
     <h2 class="list-h">Избранное</h2>
     ${favBlock}
-    <div class="bar"><button class="btn primary cta" type="button" data-act="add"><span class="plus" aria-hidden="true">+</span>Добавить</button></div>
+    <div class="bar"><button class="btn primary cta" type="button" data-act="add"><span class="plus" aria-hidden="true">+</span>Добавить${past ? ` за ${dayWord(shown, true)}` : ''}</button></div>
   </main>`;
 }
 
@@ -424,25 +490,39 @@ function weekView(p) {
   const moneyCell = text => (withMoney ? `<span class="num">${text}</span>` : '');
 
   // Чек: будущие дни и дни до начала пользования пустые и бледные, прошедший день без записей - прочерк.
+  // Нажатие на прошедший день (и на сегодня) открывает его на главном.
   const rows = s.days.map((d, i) => {
-    const blank = d.future || d.before;
+    const blank = (d.future || d.before) && !d.count;
     let kcal = '', money = '';
     if (!blank) {
       kcal = d.count ? fmt(d.kcal) : '-';
       money = d.count && d.priced ? fmt(d.money) : '-';
     }
-    const cls = `${blank ? ' future' : ''}${d.date === today ? ' today' : ''}`;
-    return `
-        <div class="rc-row${cls}"><span>${WEEKDAYS[i]} ${Number(d.date.slice(8))}</span><span class="num">${kcal}</span>${moneyCell(money)}</div>`;
+    const cls = `${d.future || blank ? ' future' : ''}${d.date === today ? ' today' : ''}`;
+    const cells = `<span>${WEEKDAYS[i]} ${Number(d.date.slice(8))}${d.future ? '' : '<i class="rc-go" aria-hidden="true">›</i>'}</span><span class="num">${kcal}</span>${moneyCell(money)}`;
+    return d.future
+      ? `
+        <div class="rc-row${cls}">${cells}</div>`
+      : `
+        <button class="rc-row rc-day${cls}" type="button" data-act="open-day" data-date="${d.date}">${cells}</button>`;
   }).join('');
 
   const line = (label, value) => `
         <div class="rc-line"><span>${label}</span><b class="num">${value}</b></div>`;
   let moneyLines = '';
+  if (withMoney && s.pricedCount < s.entriesCount) {
+    const many = s.entriesCount % 10 === 1 && s.entriesCount % 100 !== 11 ? 'записи' : 'записей';
+    moneyLines += line('Учтены цены', `${s.pricedCount} из ${s.entriesCount} ${many}`);
+  }
+  if (s.moneyAvg != null) moneyLines += line('Деньги в день, в среднем', `${fmt(s.moneyAvg)} ₸`);
   if (Number.isFinite(p.budgetWeek)) {
     const diff = p.budgetWeek - s.money;
-    moneyLines = line('Бюджет недели', `${fmt(p.budgetWeek)} ₸`) +
-      (diff >= 0 ? line(isCurrent ? 'Осталось' : 'Не потрачено', `${fmt(diff)} ₸`) : line('Сверх бюджета', `${fmt(-diff)} ₸`));
+    moneyLines += line('Бюджет недели', `${fmt(p.budgetWeek)} ₸`) +
+      (diff >= 0 ? line('Осталось', `${fmt(diff)} ₸`) : line('Сверх бюджета', `${fmt(-diff)} ₸`));
+    const perDay = perDayLeft(p.budgetWeek, s.money, s.daysLeft);
+    if (perDay != null && s.daysLeft > 1) {
+      moneyLines += line(`В день, ещё ${s.daysLeft} ${plural(s.daysLeft, 'день', 'дня', 'дней')}`, `${fmt(perDay)} ₸`);
+    }
   }
   const weightChange = s.weightChange == null ? '' : `
         <div class="rc-note num">${signed1(s.weightChange)} кг к прошлой неделе</div>`;
@@ -471,13 +551,48 @@ function weekView(p) {
       ${moneyLines}
       ${line('Вес в среднем', s.weightAvg == null ? 'нет взвешиваний' : `${fmt1(s.weightAvg)} кг`)}${weightChange}
       ${line('Дней с записями', `${s.daysWithEntries} из ${s.daysTracked}`)}
-      <p class="rc-foot">Средние - по дням с записями.${withMoney ? '<br>Деньги - по записям с ценой.' : ''}</p>
+      <p class="rc-foot">Нажми на день, чтобы открыть его.<br>Средние - по дням с записями.${withMoney ? '<br>₸ - стоимость съеденных порций, не чек из магазина.' : ''}</p>
     </section>
+    ${budgetSection(p.budgetWeek)}
     ${weightSection()}
     ${installSection()}
     ${backupSection()}
     <div class="bar"><button class="btn primary" type="button" data-act="back">Готово</button></div>
   </main>`;
+}
+
+// Бюджет можно задать, поменять и отключить без анкеты нормы. Отключение не трогает цены.
+function budgetSection(budget) {
+  const has = Number.isFinite(budget);
+  return `
+    <details class="card budget-card" id="budget-card">
+      <summary>${has ? `Бюджет на неделю: ${fmt(budget)} ₸` : 'Задать бюджет на неделю'}</summary>
+      <form id="budget-form" class="card-body" novalidate>
+        <label class="field"><span class="label">Тенге в неделю</span>
+          <span class="box" data-box="budget"><input name="budget" inputmode="numeric" autocomplete="off" placeholder="21000" value="${has ? budget : ''}" aria-describedby="err-budget"><i>₸</i></span>
+        </label>
+        <p class="err" id="err-budget"></p>
+        <div class="actions">
+          <button class="btn primary small" type="submit">Сохранить</button>
+          ${has ? '<button class="btn secondary small" type="button" data-act="budget-off">Отключить</button>' : ''}
+        </div>
+        <p class="note">${has ? 'Отключишь - записи и цены останутся.' : 'Покажем, сколько остаётся до воскресенья.'}</p>
+      </form>
+    </details>`;
+}
+
+function setBudget(value) {
+  const retry = () => setBudget(value);
+  if (!save(d => { d.profile = { ...(d.profile ?? {}), budgetWeek: value }; }, retry)) return;
+  render(true);
+  toast(value == null ? 'Бюджет отключён. Цены и записи на месте.' : `Бюджет на неделю: ${fmt(value)} ₸`);
+}
+
+function submitBudget(form) {
+  const value = parseNumber(form.elements.namedItem('budget').value);
+  const bad = value == null || Boolean(validateProfile({ budgetWeek: value }).errors.budgetWeek);
+  showErrors(['budget'], bad ? { budget: 'Введи сумму в тенге, целым числом, например 21000.' } : {});
+  if (!bad) setBudget(value);
 }
 
 function weightSection() {
@@ -785,7 +900,7 @@ function statsList(st) {
 function restoreView() {
   const f = restoreFile;
   const now = backupStats(data);
-  const hasData = now.hasProfile || now.entries || now.custom || now.weights;
+  const hasData = now.hasProfile || now.entries || now.custom || now.weights || now.prices || Number.isFinite(data.profile?.budgetWeek);
   const saved = f.savedAt ? `, копия от ${fmtDate(dayKey(new Date(f.savedAt)))}` : '';
   return `
   <main class="screen sheet">
@@ -823,6 +938,7 @@ function confirmRestore() {
   ui = {};
   draft = null;
   weekKey = null;
+  viewDay = null;
   if (depth > 0) history.go(-depth);
   depth = 0;
   screen = 'main';
@@ -938,6 +1054,15 @@ function customSource(c) {
   return `Моё блюдо: ${esc(names)}${more}. ${weight}`;
 }
 
+// День, в который пойдёт запись: выбранный в форме, у записи - её день, иначе открытый на главном.
+const formDay = () => ui.date ?? (ui.entryId ? data.entries.find(e => e.id === ui.entryId)?.date : null) ?? shownDay();
+
+function submitLabel() {
+  if (ui.entryId) return 'Сохранить';
+  const day = formDay();
+  return day === dayKey() || !isDate(day) ? 'Записать' : `Записать за ${dayWord(day, true)}`;
+}
+
 function portionView() {
   const p = ui.product;
   const forDish = ui.forDish;
@@ -964,7 +1089,13 @@ function portionView() {
     ? `${editingPart ? '<button class="btn secondary" type="button" data-act="remove-part">Убрать</button>' : ''}
       <button class="btn primary" type="submit" form="portion-form">${editingPart ? 'Сохранить' : 'Добавить в блюдо'}</button>`
     : `${editing ? '<button class="btn secondary" type="button" data-act="delete-entry">Удалить</button>' : ''}
-      <button class="btn primary" type="submit" form="portion-form">${editing ? 'Сохранить' : 'Записать'}</button>`;
+      <button class="btn primary" type="submit" form="portion-form" id="portion-submit">${submitLabel()}</button>`;
+  // Поле дня - только когда он важен: правим запись или записываем не на сегодня. Сегодня - без лишнего.
+  const day = forDish ? null : formDay();
+  const dayRow = !forDish && (editing || day !== dayKey())
+    ? `<label class="time-row"><span>День</span><input type="date" name="date" max="${dayKey()}" value="${esc(day)}" aria-describedby="err-date"></label>
+      <p class="err" id="err-date"></p>`
+    : '';
   return `
   <main class="screen sheet">
     <header class="sheet-top">
@@ -982,6 +1113,7 @@ function portionView() {
       </div>
       <p class="err" id="err-amount"></p>
       <div class="p-result" id="p-result">${resultHTML()}</div>
+      ${dayRow}
       ${forDish ? '' : `<label class="time-row"><span>Время</span><input type="time" name="time" value="${esc(ui.time ?? timeOf(new Date()))}"></label>`}
     </form>
     ${forDish ? '' : `<div class="price-block" id="price-block">${priceBlockHTML()}</div>`}
@@ -995,7 +1127,7 @@ function openPortion(product, entry = null) {
   const portion = entry
     ? { unit: entry.unit ?? null, count: entry.unit ? entry.count : null, grams: entry.grams }
     : defaultPortion(product, forDish ? [] : data.entries);
-  ui = { ...ui, product, entryId: entry?.id ?? null, partIndex: null, ...portion, time: entry?.time ?? null, forDish, packOpen: false };
+  ui = { ...ui, product, entryId: entry?.id ?? null, partIndex: null, ...portion, time: entry?.time ?? null, date: null, forDish, packOpen: false };
   if (!forDish) initPrice(entry);
   push('portion', { forDish });
 }
@@ -1024,10 +1156,32 @@ function refreshPortion() {
 
 /* ---------- Цена порции ---------- */
 
-// Цена порции: вписанная руками, иначе - по цене за грамм (упаковка, продукты блюда, прошлый раз).
-const currentPrice = () => (ui.price?.typed ? ui.price.value : costFor(ui.rateInfo?.rate ?? null, currentGrams()));
-const COOKED = /варён|варен/i;
 const pieceUnits = p => (p.units ?? []).filter(u => u.label.startsWith('шт'));
+
+// Что сейчас вписано в блоке «Цена упаковки»: ошибки или готовая цена.
+function readPack() {
+  const unit = ui.pack.unit >= 0 ? pieceUnits(ui.product)[ui.pack.unit] ?? null : null;
+  const price = parseNumber(ui.pack.price);
+  const amount = parseNumber(ui.pack.amount);
+  const check = validatePackPrice({ price, amount, unit });
+  return check.ok ? { ok: true, record: makePackPrice({ price, amount, unit }) } : { ok: false, errors: check.errors };
+}
+
+// Блок открыт и в нём вписали что-то своё (не то, что было сохранено, и не стёрли всё).
+const packTouched = () => Boolean(ui.packOpen && (ui.pack.price.trim() || ui.pack.amount.trim()) &&
+  (ui.pack.price !== ui.packInitial.price || ui.pack.amount !== ui.packInitial.amount || ui.pack.unit !== ui.packInitial.unit));
+
+// Ещё не сохранённая цена упаковки: по ней сразу показываем стоимость порции.
+function pendingPack() {
+  if (!packTouched()) return null;
+  const r = readPack();
+  return r.ok ? r.record : null;
+}
+
+// Цена порции: вписанная руками, иначе - по цене за грамм (упаковка, продукты блюда, прошлый раз).
+const currentPrice = () => (ui.price?.typed
+  ? ui.price.value
+  : costFor(pendingPack() ? packRate(pendingPack()) : ui.rateInfo?.rate ?? null, currentGrams()));
 
 function initPrice(entry) {
   ui.rateInfo = entry
@@ -1039,12 +1193,14 @@ function initPrice(entry) {
   ui.pack = rec
     ? { price: String(rec.price), amount: String(unitIdx >= 0 ? rec.count : rec.grams).replace('.', ','), unit: unitIdx }
     : { price: '', amount: '', unit: -1 };
+  ui.packInitial = { ...ui.pack };
 }
 
 function priceNote() {
   const r = ui.rateInfo ?? {};
   const isDish = customById(ui.product.id)?.kind === 'dish';
   const link = label => (isDish ? '' : ` <button class="link" type="button" data-act="pack-toggle">${label}</button>`);
+  if (!ui.price?.typed && pendingPack()) return 'По этой цене упаковки. Запомнится вместе с записью.';
   if (ui.price?.typed) {
     return ui.price.value == null ? `Без цены: в деньги не пойдёт.${link('Цена упаковки')}` : `Своя сумма для этой записи.${link('Цена упаковки')}`;
   }
@@ -1053,12 +1209,12 @@ function priceNote() {
     const amount = p.unit ? `${fmt1(p.count)} ${esc(p.unit.label)}` : `${fmt1(p.grams)} г`;
     return `По цене упаковки: ${fmt(p.price)} ₸ за ${amount}, цена от ${esc(fmtDate(p.date))}.${link('Изменить')}`;
   }
-  if (r.from === 'dish') {
-    const missing = r.missing.length ? ` Без цены: ${esc(r.missing.join(', '))}.` : '';
-    return `По ценам продуктов: ${fmt(r.cost)} ₸ за всё блюдо (${fmt(r.total)} г).${missing}`;
-  }
+  if (r.from === 'dish') return `По ценам продуктов: ${fmt(r.cost)} ₸ за всё блюдо (${fmt(r.total)} г).`;
   if (r.from === 'last') return `Как в прошлый раз (${esc(fmtDate(r.last.date))}): ${fmt(r.last.price)} ₸ за ${fmt1(r.last.grams)} г.${link('Цена упаковки')}`;
   if (r.from === 'entry') return `Цена этой записи.${link('Цена упаковки')}`;
+  if (r.partial) {
+    return `Без цены: ${esc(r.partial.missing.join(', '))}. Остальные продукты - ${fmt(r.partial.cost)} ₸ за всё блюдо, это не вся стоимость. Можно вписать сумму.`;
+  }
   return isDish
     ? 'Необязательно. У продуктов блюда нет цен - можно вписать сумму.'
     : 'Необязательно. Доставка - впиши сумму. Из магазина - <button class="link" type="button" data-act="pack-toggle">укажи цену упаковки</button>, дальше посчитается само.';
@@ -1085,7 +1241,7 @@ function packHTML() {
         </div>
         <p class="err" id="err-packPrice"></p>
         <p class="err" id="err-packAmount"></p>
-        <p class="note">${COOKED.test(ui.product.name) ? 'Варёное весит в 2-3 раза больше сухого. Цену пачки лучше ставить на сухую крупу и записывать сухой вес. Или сделай своё блюдо - его цена посчитается по продуктам.' : 'Молоко и сок: 1 л - это примерно 1000 г.'}</p>
+        <p class="note">${isCookedGrain(ui.product.name) ? 'Варёное весит в 2-3 раза больше сухого. Цену пачки лучше ставить на сухую крупу и записывать сухой вес. Или сделай своё блюдо - его цена посчитается по продуктам.' : 'Молоко и сок: 1 л - это примерно 1000 г.'}</p>
         <div class="actions">
           <button class="btn primary small" type="button" data-act="pack-save">Запомнить цену</button>
           ${data.prices[ui.product.id] ? '<button class="btn secondary small" type="button" data-act="pack-remove">Убрать цену</button>' : ''}
@@ -1119,18 +1275,32 @@ function togglePack() {
   }
 }
 
+// Цена и её подпись - без перерисовки полей упаковки, чтобы не сбить ввод.
+function refreshPrice() {
+  const input = document.querySelector('#price-block [name="price"]');
+  if (!input) return;
+  const price = currentPrice();
+  input.value = price == null ? '' : String(price);
+  document.getElementById('price-note').innerHTML = priceNote();
+}
+
+// Печатают в блоке упаковки - порция пересчитывается сразу. Готовая цена упаковки главнее суммы,
+// вписанной до этого руками.
+function onPackInput() {
+  showErrors(['packPrice', 'packAmount'], {});
+  if (pendingPack()) ui.price = { typed: false, value: null };
+  refreshPrice();
+}
+
 function savePack() {
   const p = ui.product;
-  const unit = ui.pack.unit >= 0 ? pieceUnits(p)[ui.pack.unit] ?? null : null;
-  const price = parseNumber(ui.pack.price);
-  const amount = parseNumber(ui.pack.amount);
-  const check = validatePackPrice({ price, amount, unit });
-  showErrors(['packPrice', 'packAmount'], check.errors);
-  if (!check.ok) return;
-  const record = makePackPrice({ price, amount, unit });
-  if (!save(d => { d.prices[p.id] = record; }, savePack)) return;
+  const r = readPack();
+  showErrors(['packPrice', 'packAmount'], r.errors ?? {});
+  if (!r.ok) return;
+  if (!save(d => { d.prices[p.id] = r.record; }, savePack)) return;
   ui.rateInfo = priceRate(p, { prices: data.prices, entries: data.entries });
   ui.price = { typed: false, value: null };
+  ui.packInitial = { ...ui.pack };
   ui.packOpen = false;
   refreshPriceBlock();
   toast('Цена запомнена. Дальше стоимость порции посчитается сама.');
@@ -1186,6 +1356,20 @@ function submitPortion(form) {
     return;
   }
   if (ui.forDish) return savePart(portion);
+  // Открытый и заполненный блок «Цена упаковки» сохраняем вместе с записью. Заполнен наполовину
+  // или с ошибкой - показываем ошибку и ничего не теряем.
+  let pack = null;
+  if (packTouched()) {
+    const r = readPack();
+    showErrors(['packPrice', 'packAmount'], r.errors ?? {});
+    if (!r.ok) {
+      const bad = document.querySelector(`[name="${r.errors.packPrice ? 'packPrice' : 'packAmount'}"]`);
+      bad?.closest('.pack').scrollIntoView({ block: 'center', behavior: 'smooth' });
+      bad?.focus({ preventScroll: true });
+      return;
+    }
+    pack = r.record;
+  }
   const price = currentPrice();
   const priceCheck = validatePrice(price);
   if (!priceCheck.ok) {
@@ -1193,24 +1377,34 @@ function submitPortion(form) {
     document.querySelector('[name="price"]')?.focus();
     return;
   }
-  const time = form.elements.namedItem('time').value;
-  const retry = () => document.getElementById('portion-form')?.requestSubmit();
-  let entry;
-  if (ui.entryId) {
-    const id = ui.entryId;
-    const ok = save(d => {
-      const i = d.entries.findIndex(e => e.id === id);
-      if (i < 0) return false;
-      entry = updateEntry(d.entries[i], { ...portion, time, price });
-      d.entries[i] = entry;
-    }, retry);
-    if (!ok) return;
-  } else {
-    entry = makeEntry({ product: ui.product, ...portion, time, price, id: newId() });
-    if (!save(d => { d.entries.push(entry); }, retry)) return;
+  const dateInput = form.elements.namedItem('date');
+  const date = dateInput ? dateInput.value : dayKey();
+  if (dateInput && !(isDate(date) && date <= dayKey())) {
+    showErrors(['date'], { date: 'Выбери день не позже сегодняшнего.' });
+    dateInput.focus();
+    return;
   }
+  // Записываем на сегодня и время не трогали - берём время нажатия, а не открытия формы.
+  const time = !ui.entryId && !dateInput && ui.time == null ? '' : form.elements.namedItem('time').value;
+  const retry = () => document.getElementById('portion-form')?.requestSubmit();
+  const productId = ui.product.id;
+  let entry;
+  const ok = save(d => {
+    if (ui.entryId) {
+      const i = d.entries.findIndex(e => e.id === ui.entryId);
+      if (i < 0) return false;
+      entry = updateEntry(d.entries[i], { ...portion, time, date, price });
+      d.entries[i] = entry;
+    } else {
+      entry = makeEntry({ product: ui.product, ...portion, time, date, price, id: newId() });
+      d.entries.push(entry);
+    }
+    if (pack) d.prices[productId] = pack;
+  }, retry);
+  if (!ok) return;
   const money = Number.isFinite(entry.price) ? `, ${fmt(entry.price)} ₸` : '';
-  const message = `${ui.entryId ? 'Сохранено' : 'Записано'}: ${entry.name}, ${portionText(entry)}${money}`;
+  const when = entry.date === dayKey() ? '' : ` за ${dayWord(entry.date)}`;
+  const message = `${ui.entryId ? 'Сохранено' : 'Записано'}${when}: ${entry.name}, ${portionText(entry)}${money}${pack ? '. Цену упаковки запомнили' : ''}`;
   ui = {};
   backToMain();
   toast(message);
@@ -1423,9 +1617,12 @@ function dishSumHTML() {
   const cooked = parseNumber(d.cookedGrams);
   const n = dishNutrition(d.parts, Number.isFinite(cooked) && cooked > 0 ? cooked : null);
   const cost = dishCost(d.parts, id => packRate(data.prices[id]));
-  const costLine = cost.cost == null
-    ? 'Цен у продуктов нет. Сумму можно вписать при записи порции.'
-    : `По ценам продуктов: ${fmt(cost.cost)} ₸ за всё блюдо.${cost.missing.length ? ` Без цены: ${esc(cost.missing.join(', '))}.` : ''}`;
+  let costLine = 'Цен у продуктов нет. Сумму можно вписать при записи порции.';
+  if (cost.cost != null) {
+    costLine = cost.missing.length
+      ? `По ценам части продуктов: ${fmt(cost.cost)} ₸ - это не вся стоимость. Без цены: ${esc(cost.missing.join(', '))}.`
+      : `По ценам продуктов: ${fmt(cost.cost)} ₸ за всё блюдо.`;
+  }
   return `
         <div class="p-result"><b class="num">${fmt(n.per100.kcal)}</b> ккал на 100 г<span class="num">Б ${fmt1(n.per100.protein)} · Ж ${fmt1(n.per100.fat)} · У ${fmt1(n.per100.carbs)} г</span></div>
         <p class="num">Всё блюдо: ${fmt(n.total.kcal)} ккал, ${fmt(n.grams)} г${n.grams !== n.rawGrams ? ` (продукты - ${fmt(n.rawGrams)} г)` : ''}.</p>
@@ -1498,7 +1695,7 @@ function saveCustom(item, old, formId, extra) {
     toast('Сохранено');
     return;
   }
-  ui = { product: item, entryId: null, partIndex: null, forDish: false, packOpen: false, time: null, ...defaultPortion(item, data.entries) };
+  ui = { product: item, entryId: null, partIndex: null, forDish: false, packOpen: false, time: null, date: null, ...defaultPortion(item, data.entries) };
   initPrice(null);
   history.replaceState({ d: depth, s: 'portion' }, '');
   screen = 'portion';
@@ -1541,11 +1738,12 @@ function introView() {
             <span class="box" data-box="${name}"><input name="${name}" inputmode="${mode}" autocomplete="off" enterkeyhint="next" value="${intro[name] == null ? '' : esc(fmtDec(intro[name]))}" aria-describedby="err-${name}"><i>${unit}</i></span>
           </label>`;
   // Кнопка «Дальше» - сразу под полями: внизу экрана её закрыла бы клавиатура.
-  const form = (fields, errors) => `
+  const form = (fields, errors, next = 'Дальше', extra = '') => `
       <form id="intro-form" class="intro-body" novalidate>
         ${fields}
         ${errors.map(f => `<p class="err" id="err-${f}"></p>`).join('')}
-        <button class="btn primary wide" type="submit">Дальше</button>
+        <button class="btn primary wide" type="submit">${next}</button>
+        ${extra}
       </form>`;
   const picks = buttons => `
       <div class="intro-body">${buttons}</div>`;
@@ -1563,7 +1761,7 @@ function introView() {
   } else if (step === 3) {
     title = 'Сколько двигаешься?';
     body = picks(ACTIVITY.map(a => pick('activity', a.id, a.title, a.hint)).join(''));
-  } else {
+  } else if (step === 4) {
     title = 'Какая цель?';
     const loss = canSuggestLoss(intro);
     const hints = {
@@ -1574,16 +1772,24 @@ function introView() {
     const goals = Object.entries(GOALS).filter(([id]) => loss.ok || id !== 'lose');
     body = picks(goals.map(([id, g]) => pick('goal', id, g.title, hints[id])).join('')) +
       (loss.ok ? '' : `<p class="note">${LOSS_NOTE[loss.reason]}</p>`);
+  } else {
+    title = 'Бюджет на еду в неделю';
+    body = form(numField('budgetWeek', 'Тенге в неделю', '₸', 'numeric'), ['budgetWeek'], 'Готово',
+      '<button class="btn secondary wide" type="button" data-act="intro-nobudget">Пропустить, без денег</button>');
   }
+  const last = INTRO_STEPS[step].includes('budgetWeek');
+  const questions = INTRO_STEPS.length - 1; // бюджет - не вопрос для нормы, он по желанию
+  const lead = last ? 'По желанию: покажем, сколько денег остаётся до воскресенья.'
+    : step === 0 ? `${questions} коротких вопросов. Первый - твой пол.` : `Вопрос ${step + 1} из ${questions}`;
 
   return `
   <main class="screen sheet">
     <header class="sheet-top">
       ${depth > 0 ? '<button class="chip" type="button" data-act="back">← Назад</button>' : '<span></span>'}
-      <button class="chip" type="button" data-act="intro-skip">Пропустить</button>
+      ${last ? '' : '<button class="chip" type="button" data-act="intro-skip">Пропустить</button>'}
     </header>
     <h1 class="p-name">${title}</h1>
-    <p class="lead num">${step === 0 ? `${INTRO_STEPS.length} коротких вопросов. Первый - твой пол.` : `Вопрос ${step + 1} из ${INTRO_STEPS.length}`}</p>
+    <p class="lead num">${lead}</p>
     ${body}
     ${step === 0 && needsIntro(data) ? '<p class="note intro-foot">Ответы и записи остаются только на этом телефоне. Есть копия из приложения? <button class="link" type="button" data-act="backup-load">Восстановить из файла</button></p>' : ''}
   </main>`;
@@ -1635,7 +1841,8 @@ function profileView(p) {
         <span class="box" data-box="${name}"><input name="${name}" inputmode="${mode}" autocomplete="off" value="${val(p[name])}" aria-describedby="err-${name}"><i>${unit}</i></span>
       </label>`;
   return `
-  <main class="screen">
+  <main class="screen sheet">
+    <header class="sheet-top"><button class="chip" type="button" data-act="back">← Назад</button></header>
     <header>
       <h1>Профиль</h1>
       <p class="lead">Нужен, чтобы посчитать норму. Данные хранятся только на этом телефоне.</p>
@@ -1717,8 +1924,12 @@ function submitProfile(form) {
   }
   const { ok: saved, reset } = saveProfile(p, () => document.getElementById('profile-form')?.requestSubmit());
   if (!saved) return;
-  screen = 'norm';
-  render();
+  if (history.state?.s === 'profile') {
+    goBack(1, 'norm');
+  } else {
+    screen = 'norm';
+    render();
+  }
   if (reset) toast(MANUAL_RESET, 6000);
 }
 
@@ -1865,6 +2076,7 @@ document.addEventListener('submit', e => {
   else if (e.target.id === 'dish-form') submitDish();
   else if (e.target.id === 'weight-form') submitWeight(e.target);
   else if (e.target.id === 'intro-form') submitIntro(e.target);
+  else if (e.target.id === 'budget-form') submitBudget(e.target);
 });
 
 function onFieldChange(e) {
@@ -1897,14 +2109,25 @@ function onFieldChange(e) {
       refreshPortion();
     } else if (name === 'unit' && e.type === 'change') changeUnit(e.target.value);
     else if (name === 'time') ui.time = e.target.value;
-    else if (name === 'price' && e.type === 'input') {
+    else if (name === 'date') {
+      ui.date = e.target.value;
+      const submit = document.getElementById('portion-submit');
+      if (submit) submit.textContent = submitLabel();
+    } else if (name === 'price' && e.type === 'input') {
       ui.price = { typed: true, value: parseNumber(e.target.value) };
       document.getElementById('price-note').innerHTML = priceNote();
-    } else if (name === 'packPrice') ui.pack.price = e.target.value;
-    else if (name === 'packAmount') ui.pack.amount = e.target.value;
-    else if (name === 'packUnit' && e.type === 'change') {
+    } else if (name === 'packPrice') {
+      ui.pack.price = e.target.value;
+      onPackInput();
+    } else if (name === 'packAmount') {
+      ui.pack.amount = e.target.value;
+      onPackInput();
+    } else if (name === 'packUnit' && e.type === 'change') {
       ui.pack.unit = Number(e.target.value);
+      // Граммы и штуки не путаем: число от других единиц не переносим.
+      ui.pack.amount = ui.pack.unit === ui.packInitial.unit ? ui.packInitial.amount : '';
       refreshPriceBlock();
+      onPackInput();
     }
   }
 }
@@ -1932,8 +2155,20 @@ document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]');
   const act = el?.dataset.act;
   if (act === 'edit') {
-    screen = 'profile';
-    render();
+    push('profile');
+  } else if (act === 'day-prev') {
+    openDay(addDays(shownDay(), -1));
+  } else if (act === 'day-next') {
+    openDay(addDays(shownDay(), 1));
+  } else if (act === 'today') {
+    goToday();
+  } else if (act === 'open-day') {
+    openDay(el.dataset.date);
+  } else if (act === 'budget-off') {
+    setBudget(null);
+  } else if (act === 'intro-nobudget') {
+    intro.budgetWeek = null;
+    finishIntro();
   } else if (act === 'setup') {
     openIntro();
   } else if (act === 'intro-pick') {
@@ -1944,10 +2179,9 @@ document.addEventListener('click', e => {
   } else if (act === 'done') {
     backToMain();
   } else if (act === 'norm') {
-    screen = 'norm';
-    render();
+    push('norm');
   } else if (act === 'week') {
-    weekKey = null;
+    weekKey = viewDay; // из прошлого дня открываем его неделю
     push('week');
   } else if (act === 'week-prev' || act === 'week-next') {
     const start = weekRange(weekKey ?? dayKey()).start;
@@ -2057,11 +2291,25 @@ window.addEventListener('storage', e => {
   if (reloadData() && ['main', 'week', 'norm'].includes(screen) && !document.activeElement?.closest('form')) render(true);
 });
 
-// Вернулись в приложение (могла смениться дата) - обновляем главный экран.
+// Полночь или смена часового пояса. Вернулись в приложение уже в другой день - открываем сегодня,
+// чтобы новая еда не легла в старый прошлый день. Заполняемые формы не трогаем.
+let seenDay = dayKey();
+function checkDay(resumed = false) {
+  const today = dayKey();
+  if (today === seenDay) return false;
+  seenDay = today;
+  if (broken != null) return false;
+  if (resumed && screen === 'main' && viewDay) goToday();
+  else if ((screen === 'main' || screen === 'week') && !document.activeElement?.closest('form')) render(true);
+  return true;
+}
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
-  if (reloadData() && screen === 'main') render();
+  if (reloadData() && !checkDay(true) && screen === 'main') render(true);
 });
+window.addEventListener('pageshow', () => checkDay(true));
+window.addEventListener('focus', () => checkDay(true));
+setInterval(() => checkDay(), 30000);
 
 // График веса: палец или мышь - ближайшая точка с датой и весом; стрелки - с клавиатуры.
 document.addEventListener('pointerdown', e => {

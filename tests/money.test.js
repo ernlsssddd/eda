@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  costFor, dishCost, makePackPrice, packRate, priceRate, usesMoney, validatePackPrice, validatePrice, repackPieces
+  costFor, dishCost, makePackPrice, packRate, perDayLeft, priceRate, usesMoney, validatePackPrice, validatePrice, repackPieces
 } from '../app/js/money.js';
 import { makeEntry, updateEntry } from '../app/js/food.js';
 import { daySummary, remaining, weekSpent } from '../app/js/day.js';
@@ -89,11 +89,24 @@ test('цена по умолчанию: упаковка, потом блюдо,
   assert.equal(pack.pack.date, '2026-12-15');
   assert.equal(costFor(pack.rate, 200), 225);
 
-  const dish = priceRate({ id: 'plov', kind: 'dish', grams: 2000, parts: PARTS }, ctx);
+  // Цены есть у всех продуктов - стоимость блюда считается.
+  const dish = priceRate({ id: 'plov', kind: 'dish', grams: 2000, parts: PARTS.slice(0, 2) }, ctx);
   assert.equal(dish.from, 'dish');
   assert.equal(dish.cost, 2050);
-  assert.deepEqual(dish.missing, ['Соль']);
+  assert.deepEqual(dish.missing, []);
   assert.equal(costFor(dish.rate, 350), 359); // 2050 × 350 / 2000 = 358,75
+
+  // У соли цены нет - часть стоимости за всю не выдаём.
+  const partial = priceRate({ id: 'plov', kind: 'dish', grams: 2000, parts: PARTS }, ctx);
+  assert.equal(partial.rate, null);
+  assert.equal(partial.from, null);
+  assert.deepEqual(partial.partial, { cost: 2050, total: 2000, missing: ['Соль'] });
+  assert.equal(costFor(partial.rate, 350), null);
+  // Зато «как в прошлый раз» работает.
+  const again = priceRate({ id: 'plov', kind: 'dish', grams: 2000, parts: PARTS },
+    { prices, entries: [{ productId: 'plov', price: 700, grams: 350, createdAt: at(14).toISOString() }] });
+  assert.equal(again.from, 'last');
+  assert.equal(costFor(again.rate, 350), 700);
 
   const last = priceRate({ id: 'burger' }, ctx);
   assert.equal(last.from, 'last');
@@ -125,6 +138,15 @@ test('запись с ценой, правка цены, итоги дня и н
   assert.equal(daySummary(entries, '2026-12-17').money, 225);
   assert.equal(weekSpent(entries, '2026-12-17'), 3725);
   assert.equal(remaining({ norm: { kcal: 2000, protein: 100 }, day: daySummary(entries, '2026-12-17'), budgetWeek: 25000, spentWeek: 3725 }).money, 21275);
+});
+
+test('бюджет на оставшиеся дни: поровну и без перебора', () => {
+  assert.equal(perDayLeft(21000, 6000, 5), 3000);
+  assert.equal(perDayLeft(21000, 6001, 5), 2999);   // округляем вниз, чтобы не выйти за бюджет
+  assert.equal(perDayLeft(21000, 21000, 3), 0);
+  assert.equal(perDayLeft(21000, 25000, 3), null);  // уже сверх - дневной остаток не показываем
+  assert.equal(perDayLeft(null, 100, 3), null);
+  assert.equal(perDayLeft(21000, 100, 0), null);
 });
 
 test('поправили вес штуки - упаковка в штуках пересчитывается, цена и дата те же', () => {

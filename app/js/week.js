@@ -1,7 +1,7 @@
 // Итоги недели и вес. Чистые функции - их проверяют автотесты (tests/week.test.js).
 // Неделя - с понедельника по воскресенье. Вес - не больше одного взвешивания в день.
 import { canSuggestLoss, carryManual, LIMITS } from './norm.js';
-import { daySummary, weekRange } from './day.js';
+import { daySummary, weekdayIndex, weekRange } from './day.js';
 
 const pad = n => String(n).padStart(2, '0');
 const toUTC = key => {
@@ -35,8 +35,11 @@ export function weightAverage(weights, start, end) {
 // Итоги недели, в которую входит key. today - сегодняшняя дата: дни после неё ещё не наступили.
 // since - первый день с данными: дни до него не считаем в «дней с записями из N» (тогда ещё не пользовались).
 // Средние калории и белок - по дням, где есть записи: пустой день не тянет среднее вниз.
+// Записи «из будущего» (сменился часовой пояс или часы) видны в строке дня и в сумме,
+// но в средние и в число дней не идут, пока этот день не наступил.
 export function weekSummary({ entries = [], weights = [], key, today, since = null }) {
   const { start, end } = weekRange(key);
+  const from = since != null && since > today ? today : since;
   const days = weekDays(key).map(date => {
     const d = daySummary(entries, date);
     return {
@@ -45,12 +48,15 @@ export function weekSummary({ entries = [], weights = [], key, today, since = nu
       kcal: d.kcal,
       protein: d.protein,
       money: d.money,
-      priced: d.items.some(e => Number.isFinite(e.price)),
+      priced: d.priced > 0,
+      pricedCount: d.priced,
       future: date > today,
-      before: since != null && date < since
+      before: from != null && date < from
     };
   });
-  const filled = days.filter(d => d.count > 0);
+  const filled = days.filter(d => d.count > 0 && !d.future);
+  const moneyDays = filled.filter(d => d.priced);
+  const moneyAvg = avg(moneyDays.map(d => d.money));
   const passed = days.filter(d => !d.future).length;
   const tracked = days.filter(d => !d.future && !d.before).length;
   const kcalAvg = avg(filled.map(d => d.kcal));
@@ -66,10 +72,15 @@ export function weekSummary({ entries = [], weights = [], key, today, since = nu
     daysPassed: passed,
     daysTracked: tracked,
     complete: passed === 7,
-    kcal: filled.reduce((s, d) => s + d.kcal, 0),
+    kcal: days.reduce((s, d) => s + d.kcal, 0),
     kcalAvg: kcalAvg == null ? null : Math.round(kcalAvg),
     proteinAvg: proteinAvg == null ? null : Math.round(proteinAvg),
     money: days.reduce((s, d) => s + d.money, 0),
+    moneyAvg: moneyAvg == null ? null : Math.round(moneyAvg),
+    entriesCount: days.reduce((s, d) => s + d.count, 0),
+    pricedCount: days.reduce((s, d) => s + d.pricedCount, 0),
+    // Сколько дней недели осталось, считая сегодня. Не эта неделя - 0.
+    daysLeft: today >= start && today <= end ? 7 - weekdayIndex(today) : 0,
     weightAvg,
     weightPrevAvg,
     weightChange: weightAvg != null && weightPrevAvg != null ? round1(weightAvg - weightPrevAvg) : null,

@@ -56,6 +56,10 @@ export function validatePrice(value) {
   return { ok: true };
 }
 
+// Сколько бюджета приходится на каждый оставшийся день. Перебор или дней не осталось - null.
+export const perDayLeft = (budget, spent, daysLeft) =>
+  Number.isFinite(budget) && daysLeft > 0 && budget >= spent ? Math.floor((budget - spent) / daysLeft) : null;
+
 // Стоимость блюда по ценам его продуктов. Продукты без цены перечисляем: цену блюда без них не прячем.
 export function dishCost(parts, rateOf) {
   let cost = 0;
@@ -75,16 +79,21 @@ export function dishCost(parts, rateOf) {
 const newestFirst = (a, b) => String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? ''));
 
 // Цена за грамм для новой порции. По порядку:
-// 1) своя цена упаковки, 2) у своего блюда - по ценам продуктов, 3) как в прошлый раз, 4) нет цены.
+// 1) своя цена упаковки, 2) у своего блюда - по ценам продуктов (только если цены есть у всех),
+// 3) как в прошлый раз, 4) нет цены. Часть стоимости за всю не выдаём: её кладём в partial.
 export function priceRate(product, { prices = {}, entries = [] } = {}) {
   const pack = prices[product.id];
   const fromPack = packRate(pack);
   if (fromPack != null) return { rate: fromPack, from: 'pack', pack };
 
+  let partial;
   if (product.kind === 'dish' && product.parts?.length) {
     const dish = dishCost(product.parts, id => packRate(prices[id]));
     const total = product.grams;
-    if (dish.cost != null && total > 0) return { rate: dish.cost / total, from: 'dish', cost: dish.cost, total, missing: dish.missing };
+    if (dish.cost != null && total > 0) {
+      if (!dish.missing.length) return { rate: dish.cost / total, from: 'dish', cost: dish.cost, total, missing: [] };
+      partial = { cost: dish.cost, total, missing: dish.missing };
+    }
   }
 
   const last = entries
@@ -92,5 +101,5 @@ export function priceRate(product, { prices = {}, entries = [] } = {}) {
     .sort(newestFirst)[0];
   if (last) return { rate: last.price / last.grams, from: 'last', last: { price: last.price, grams: last.grams, date: last.date } };
 
-  return { rate: null, from: null };
+  return partial ? { rate: null, from: null, partial } : { rate: null, from: null };
 }

@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  defaultPortion, findProduct, lastPortion, makeEntry, normalize, nutrientsFor, portionText,
+  defaultPortion, findProduct, isCookedGrain, lastPortion, makeEntry, normalize, nutrientsFor, portionText,
   recentProductIds, searchProducts, stepAmount, updateEntry, validatePortion
 } from '../app/js/food.js';
 import { daySummary } from '../app/js/day.js';
@@ -193,4 +193,27 @@ test('записи складываются в итог дня', () => {
   assert.equal(day.kcal, 184 + 143);
   assert.equal(Math.round(day.protein * 10) / 10, 6.8 + 12.6);
   assert.equal(day.money, 0);
+});
+
+test('запись на выбранный день: дата из выбора, время и порядок создания - настоящие', () => {
+  const e = makeEntry({ product: P[0], grams: 100, date: '2026-12-15', now: at(18, 9, 30), id: 'p1' });
+  assert.equal(e.date, '2026-12-15');
+  assert.equal(e.time, '09:30');
+  assert.equal(e.createdAt, at(18, 9, 30).toISOString());
+  assert.equal(makeEntry({ product: P[0], grams: 100, date: '', now: at(18, 9, 30), id: 'p2' }).date, '2026-12-18');
+});
+
+test('при правке записи день можно поменять, а без него - остаётся', () => {
+  const e = makeEntry({ product: P[0], grams: 100, now: at(18, 9, 0), id: 'p3' });
+  assert.equal(updateEntry(e, { grams: 100, date: '2026-12-16' }).date, '2026-12-16');
+  assert.equal(updateEntry(e, { grams: 200 }).date, '2026-12-18');
+});
+
+test('подсказка про сухую крупу - только для варёных круп, макарон и бобовых', () => {
+  for (const name of ['Гречка варёная', 'Рис белый варёный', 'Макароны варёные', 'Овсянка на воде', 'Манная каша на воде', 'Фасоль красная варёная', 'Нут варёный', 'Рис отварной']) {
+    assert.equal(isCookedGrain(name), true, name);
+  }
+  for (const name of ['Яйцо куриное варёное', 'Курица грудка варёная', 'Колбаса варёная', 'Варенье', 'Вареники с картофелем', 'Картофель варёный', 'Гречка сухая', 'Макароны сухие', 'Рисовая бумага']) {
+    assert.equal(isCookedGrain(name), false, name);
+  }
 });

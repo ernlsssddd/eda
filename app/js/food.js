@@ -107,13 +107,21 @@ export const timeOf = date => `${pad(date.getHours())}:${pad(date.getMinutes())}
 
 const per100Of = p => ({ kcal: p.kcal, protein: p.protein, fat: p.fat, carbs: p.carbs });
 
+// Варёная крупа, макароны, бобовые: пачку покупают сухой, а весит готовое в 2-3 раза больше.
+const GRAIN = /^(гречк|рис|овсян|овес|макарон|лапша|спагетти|булгур|перловк|пшен|кускус|киноа|чечевиц|фасол|нут|горох|манн)[а-я]*( |$)/;
+export function isCookedGrain(name) {
+  const s = normalize(name);
+  return GRAIN.test(s) && /вар[е]?н|на воде|каша/.test(s);
+}
+
 // Новая запись. Цифры на 100 г сохраняются в записи: если базу поправят, прошлые дни не изменятся.
-export function makeEntry({ product, unit = null, count = null, grams, time, price = null, now = new Date(), id }) {
+// date - день, в который записываем (по умолчанию - сегодня).
+export function makeEntry({ product, unit = null, count = null, grams, time, date, price = null, now = new Date(), id }) {
   const g = unit ? gramsFor(unit, count) : grams;
   const per100 = per100Of(product);
   return {
     id,
-    date: dayKey(now),
+    date: date || dayKey(now),
     time: time || timeOf(now),
     productId: product.id,
     name: product.name,
@@ -127,11 +135,12 @@ export function makeEntry({ product, unit = null, count = null, grams, time, pri
   };
 }
 
-// Поправить порцию, время или цену у существующей записи. Цену не передали - остаётся прежней.
-export function updateEntry(entry, { unit = null, count = null, grams, time, price }) {
+// Поправить порцию, день, время или цену у существующей записи. Цену не передали - остаётся прежней.
+export function updateEntry(entry, { unit = null, count = null, grams, time, date, price }) {
   const g = unit ? gramsFor(unit, count) : grams;
   return {
     ...entry,
+    date: date || entry.date,
     time: time || entry.time,
     grams: g,
     unit: unit ? { label: unit.label, g: unit.g } : null,
