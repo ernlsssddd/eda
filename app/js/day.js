@@ -14,6 +14,11 @@ const toUTC = key => {
 };
 const fromUTC = date => `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
 
+// Настоящая ли это дата: «2026-02-31» - нет.
+export function isDate(key) {
+  return typeof key === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(key) && fromUTC(toUTC(key)) === key;
+}
+
 // 0 - понедельник ... 6 - воскресенье.
 export function weekdayIndex(key) {
   return (toUTC(key).getUTCDay() + 6) % 7;

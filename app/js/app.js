@@ -2,27 +2,28 @@
 // «Свой продукт» и «Своё блюдо», цены (этап 4), «Неделя»: чек недели, вес, копия в файл (этап 5).
 import {
   ACTIVITY, FAT_SHARE, GOALS, LIMITS, MAX_DEFICIT, PROTEIN_MAX_SHARE, PROTEIN_PER_KG,
-  calcNorm, canSuggestLoss, parseNumber, validateManual, validateProfile
+  calcNorm, canSuggestLoss, carryManual, parseNumber, validateManual, validateProfile
 } from './norm.js';
 import { dayKey, daySummary, isSunday, macroProgress, remaining, weekRange, weekSpent } from './day.js';
-import { loadData, saveData } from './storage.js';
+import { KEY, applyChange, emptyData, readData, writeData } from './storage.js';
 import {
   defaultPortion, findProduct, gramsFor, lastPortion, makeEntry, normalize, nutrientsFor,
-  portionText, recentProductIds, searchProducts, timeOf, updateEntry, validatePortion
+  portionText, recentProductIds, searchProducts, stepAmount, timeOf, updateEntry, validatePortion
 } from './food.js';
 import { PRODUCTS, SOURCE } from './products.js';
-import { costFor, dishCost, makePackPrice, packRate, priceRate, usesMoney, validatePackPrice, validatePrice } from './money.js';
+import { costFor, dishCost, makePackPrice, packRate, priceRate, repackPieces, usesMoney, validatePackPrice, validatePrice } from './money.js';
 import {
   dishNutrition, energyMismatch, makeCustomProduct, makeDish, makePart, validateCustomProduct, validateDish
 } from './custom.js';
 import {
-  addDays, addWeight, firstDataDate, latestWeight, profileWithWeight, removeWeight, validateWeight, weekSummary
+  addDays, addWeight, firstDataDate, latestWeight, profileWithWeight, removeWeight, validateWeight, weekSummary, weightAxis
 } from './week.js';
 import { MAX_BACKUP_BYTES, backupFileName, backupStats, makeBackup, parseBackup } from './backup.js';
 import { INTRO_STEPS, allowedStep, needsIntro, stepErrors } from './intro.js';
 
 const app = document.getElementById('app');
 const toastEl = document.getElementById('toast');
+const saveErrorEl = document.getElementById('save-error');
 
 const fmt = n => Math.round(n).toLocaleString('ru-RU');
 const fmtDec = n => n.toLocaleString('ru-RU', { maximumFractionDigits: 3 });
@@ -44,12 +45,10 @@ const LOSS_NOTE = {
 };
 const PROFILE_FIELDS = ['sex', 'age', 'height', 'weight', 'activity', 'goal', 'budgetWeek'];
 
-let data = loadData();
-if (!Array.isArray(data.entries)) data.entries = [];
-if (!Array.isArray(data.favorites)) data.favorites = [];
-if (!Array.isArray(data.custom)) data.custom = [];
-if (!data.prices || typeof data.prices !== 'object') data.prices = {};
-if (!Array.isArray(data.weights)) data.weights = [];
+const stored = readData();
+let data = stored.data;
+// Текст повреждённого хранилища. Пока он есть, показываем только экран «Записи не читаются».
+let broken = stored.status === 'corrupt' ? stored.raw : null;
 // Новому человеку сначала анкета по шагам, её можно пропустить. Без неё нормы нет.
 const hasProfile = () => Boolean(data.profile) && validateProfile(data.profile).ok;
 let screen = needsIntro(data) ? 'intro' : 'main';
@@ -72,12 +71,15 @@ history.replaceState({ d: 0 }, '');
 function render(keepScroll = false) {
   const views = {
     main: mainView, norm: normView, profile: profileView, add: addView, portion: portionView,
-    product: productView, dish: dishView, week: weekView, restore: restoreView, intro: introView
+    product: productView, dish: dishView, week: weekView, restore: restoreView, intro: introView, broken: brokenView
   };
   if (screen === 'portion' && !ui.product) screen = 'main';
   if (screen === 'restore' && !restoreFile) screen = 'main';
   if (screen === 'norm' && !hasProfile()) screen = 'main';
   if ((screen === 'product' || screen === 'dish') && draft?.kind !== screen) screen = 'main';
+  if (broken != null && screen !== 'restore') screen = 'broken';
+  // Ушли с экрана, где не сохранилось, - подсказка про него больше не к месту.
+  if (saveError && saveError.screen !== screen) hideSaveError();
   const y = window.scrollY;
   app.innerHTML = views[screen](data.profile ?? {});
   if (screen === 'profile') updateLossNote();
@@ -261,9 +263,96 @@ function macroRing(macros) {
   return `<svg class="ring" viewBox="0 0 ${size} ${size}" role="img" aria-label="${label}"><g fill="none" stroke-width="${stroke}" transform="rotate(-90 ${c0} ${c0})">${rings}</g>${labels}</svg>`;
 }
 
-function persist() {
-  if (!saveData(data)) toast('Не получилось сохранить на телефоне.');
-  else askPersistentStorage();
+/* ---------- Сохранение ---------- */
+
+// Единственный путь записи. Не сохранилось - возвращаем false: вызывающий не закрывает экран
+// и не говорит «Записано». retry повторяет то же действие по кнопке «Повторить».
+function save(change, retry) {
+  const r = applyChange(data, change);
+  data = r.data;
+  if (r.ok) {
+    hideSaveError();
+    askPersistentStorage();
+    return true;
+  }
+  if (r.reason === 'gone') {
+    hideSaveError();
+    backToMain();
+    toast('Это уже удалили в другой вкладке.', 4000);
+  } else {
+    showSaveError(r, retry);
+  }
+  return false;
+}
+
+const SAVE_ERRORS = {
+  quota: 'Не сохранилось: для данных этого сайта на телефоне кончилось место.',
+  unavailable: 'Не сохранилось: браузер не даёт записывать (так бывает в приватном режиме).',
+  corrupt: 'Не сохранилось: данные на телефоне повреждены. Открой приложение заново.'
+};
+let saveError = null; // { retry, pending, screen }
+
+function showSaveError(r, retry) {
+  clearTimeout(toastTimer);
+  toastEl.classList.remove('show');
+  saveError = { retry, pending: r.pending ?? data, screen };
+  saveErrorEl.innerHTML = `
+    <p>${SAVE_ERRORS[r.reason]} Изменение не записано.</p>
+    <div class="se-actions">
+      ${retry ? '<button class="btn primary small" type="button" data-act="save-retry">Повторить</button>' : ''}
+      <button class="btn secondary small" type="button" data-act="save-export">Копию в файл</button>
+    </div>
+    <button class="se-close" type="button" data-act="save-close" aria-label="Закрыть">✕</button>`;
+  saveErrorEl.hidden = false;
+}
+
+function hideSaveError() {
+  saveError = null;
+  saveErrorEl.hidden = true;
+  saveErrorEl.innerHTML = '';
+}
+
+// Копия вместе с тем, что не записалось.
+async function exportUnsaved() {
+  if (!saveError) return;
+  const now = new Date();
+  const how = await giveFile(new File([makeBackup(saveError.pending, now)], backupFileName(now), { type: 'application/json' }));
+  if (how) toast(handedText(how, backupFileName(now)), 5000);
+}
+
+/* ---------- Повреждённые данные ---------- */
+
+function brokenView() {
+  return `
+  <main class="screen sheet">
+    <h1 class="p-name">Записи не читаются</h1>
+    <p class="lead">Данные приложения на этом телефоне повреждены. Ничего не стёрто и не заменено.</p>
+    <p class="note">Сначала сохрани их как есть: из такого файла записи, возможно, получится вытащить. Если есть копия из приложения - восстанови из неё.</p>
+    <div class="broken-actions">
+      <button class="btn primary wide" type="button" data-act="broken-save">Сохранить как есть в файл</button>
+      <button class="btn secondary wide" type="button" data-act="backup-load">Восстановить из файла</button>
+      <button class="link" type="button" data-act="broken-reset">Начать заново</button>
+    </div>
+  </main>`;
+}
+
+async function saveBrokenFile() {
+  const name = `eda-backup-damaged-${dayKey()}.txt`;
+  const how = await giveFile(new File([broken], name, { type: 'text/plain' }));
+  if (how) toast(handedText(how, name), 5000);
+}
+
+function resetBroken() {
+  if (!confirm('Начать заново? Повреждённые записи удалятся, вернуть их будет нельзя.')) return;
+  const fresh = emptyData();
+  if (!writeData(fresh).ok) {
+    toast('Не получилось: браузер не даёт записывать.', 6000);
+    return;
+  }
+  data = fresh;
+  broken = null;
+  screen = needsIntro(data) ? 'intro' : 'main';
+  render();
 }
 
 // Просим браузер не стирать данные при нехватке места. Один раз за запуск, после первой сохранённой записи.
@@ -434,15 +523,7 @@ function weightChart(list) {
   const days = list.map(w => dayNum(w.date));
   const span = Math.max(1, days[days.length - 1] - days[0]);
   const kgs = list.map(w => w.kg);
-  let lo = Math.min(...kgs), hi = Math.max(...kgs);
-  if (hi - lo < 1) {
-    const mid = (hi + lo) / 2;
-    lo = mid - 0.5;
-    hi = mid + 0.5;
-  }
-  const stepKg = [0.5, 1, 2, 5, 10, 20, 50].find(st => (hi - lo) / st <= 4);
-  lo = Math.floor(lo / stepKg) * stepKg;
-  hi = Math.ceil(hi / stepKg) * stepKg;
+  const { lo, hi, step: stepKg } = weightAxis(kgs);
   const x = d => L + ((d - days[0]) / span) * (W - L - R);
   const y = kg => T + (1 - (kg - lo) / (hi - lo)) * (H - T - B);
   const r1 = v => Math.round(v * 10) / 10;
@@ -527,37 +608,44 @@ function nearestWeightPoint(chart, clientX) {
 }
 
 // Норма считается от последнего взвешивания.
-function syncProfileWeight() {
-  const last = latestWeight(data.weights);
-  if (!last || !data.profile || data.profile.weight === last.kg) return null;
-  const r = profileWithWeight(data.profile, last.kg);
-  data.profile = { ...r.profile, updatedAt: new Date().toISOString() };
+function syncProfileWeight(d) {
+  const last = latestWeight(d.weights);
+  if (!last || !d.profile || d.profile.weight === last.kg) return null;
+  const r = profileWithWeight(d.profile, last.kg);
+  d.profile = { ...r.profile, updatedAt: new Date().toISOString() };
   return r;
 }
 
-const GOAL_CHANGED = 'При таком весе похудение не предлагаем: цель теперь «держать вес».';
+const MANUAL_RESET = 'Ручную норму калорий сбросили: цель изменилась.';
+const goalChangedText = r => `При таком весе похудение не предлагаем: цель теперь «держать вес».${r.manualReset ? ` ${MANUAL_RESET}` : ''}`;
 
 function submitWeight(form) {
   const kg = parseNumber(form.elements.namedItem('kg').value);
   const check = validateWeight(kg);
   showErrors(['kg'], check.ok ? {} : { kg: check.error });
   if (!check.ok) return;
-  data.weights = addWeight(data.weights, { date: dayKey(), kg });
-  const r = syncProfileWeight();
-  persist();
+  let r = null;
+  const ok = save(d => {
+    d.weights = addWeight(d.weights, { date: dayKey(), kg });
+    r = syncProfileWeight(d);
+  }, () => document.getElementById('weight-form')?.requestSubmit());
+  if (!ok) return;
   render(true);
-  if (r?.goalChanged) toast(`Записано. ${GOAL_CHANGED}`, 6000);
+  if (r?.goalChanged) toast(`Записано. ${goalChangedText(r)}`, 6000);
   else toast(`Записано: ${fmt1(kg)} кг`);
 }
 
 function removeWeightAt(date) {
   const w = data.weights.find(x => x.date === date);
   if (!w || !confirm(`Удалить вес ${fmt1(w.kg)} кг за ${fmtDate(date)}?`)) return;
-  data.weights = removeWeight(data.weights, date);
-  const r = syncProfileWeight();
-  persist();
+  let r = null;
+  const ok = save(d => {
+    d.weights = removeWeight(d.weights, date);
+    r = syncProfileWeight(d);
+  }, () => removeWeightAt(date));
+  if (!ok) return;
   render(true);
-  if (r?.goalChanged) toast(`Удалено. ${GOAL_CHANGED}`, 6000);
+  if (r?.goalChanged) toast(`Удалено. ${goalChangedText(r)}`, 6000);
   else toast('Удалено');
 }
 
@@ -588,7 +676,7 @@ function installSection() {
   return `
     <section class="bk inst">
       <h2 class="list-h">На экран телефона</h2>
-      <p class="note">Так приложение открывается одним касанием и работает без интернета.${ios ? ' А ещё iPhone не сотрёт записи, если долго не заходить.' : ''}</p>
+      <p class="note">Так приложение открывается одним касанием и работает без интернета.${ios ? ' На iPhone это ещё и снижает риск, что Safari сотрёт записи, если долго не заходить. Для надёжности делай копию в файл.' : ''}</p>
       ${how}
     </section>`;
 }
@@ -607,7 +695,7 @@ function backupSection() {
   return `
     <section class="bk">
       <h2 class="list-h">Копия в файл</h2>
-      <p class="note">Всё хранится только на этом телефоне. Если телефон сотрёт данные сайта или ты сменишь телефон, записи вернутся из файла. ${last ? `Последняя копия: ${last}.` : 'Копий ещё не было.'}</p>
+      <p class="note">Всё хранится только на этом телефоне. Если телефон сотрёт данные сайта или ты сменишь телефон, записи вернутся из файла. ${last ? `Последний раз копию выгружали: ${last}.` : 'Копий ещё не было.'}</p>
       <div class="bk-actions">
         <button class="btn primary small" type="button" data-act="backup-save">Сохранить в файл</button>
         <button class="btn secondary small" type="button" data-act="backup-load">Восстановить</button>
@@ -628,24 +716,39 @@ function downloadFile(file) {
 
 // На телефоне - меню «Поделиться» (там есть «Сохранить в Файлы»), если браузер умеет делиться файлом.
 // Иначе - обычное скачивание.
-async function saveBackupFile() {
-  const now = new Date();
-  const file = new File([makeBackup(data, now)], backupFileName(now), { type: 'application/json' });
+// Отдать файл человеку: 'shared' | 'downloaded' | null (отменил или не вышло).
+// Сохранился ли файл на самом деле, приложение узнать не может.
+async function giveFile(file) {
   const phone = matchMedia('(pointer: coarse)').matches;
   if (phone && navigator.canShare?.({ files: [file] })) {
     try {
       await navigator.share({ files: [file] });
+      return 'shared';
     } catch (err) {
-      if (err?.name === 'AbortError') return;
-      downloadFile(file);
+      if (err?.name === 'AbortError') return null;
     }
-  } else {
-    downloadFile(file);
   }
-  data.lastBackup = now.toISOString();
-  persist();
+  try {
+    downloadFile(file);
+    return 'downloaded';
+  } catch {
+    toast('Не получилось отдать файл. Попробуй ещё раз.', 6000);
+    return null;
+  }
+}
+
+const handedText = (how, name) => (how === 'shared'
+  ? `Передали файл ${name}. Проверь, что он сохранился.`
+  : `Браузер начал скачивать ${name}. Проверь, что файл есть в загрузках.`);
+
+async function saveBackupFile() {
+  const now = new Date();
+  const name = backupFileName(now);
+  const how = await giveFile(new File([makeBackup(data, now)], name, { type: 'application/json' }));
+  if (!how) return;
+  if (!save(d => { d.lastBackup = now.toISOString(); }, saveBackupFile)) return;
   if (screen === 'week') render(true);
-  toast(`Копия: ${file.name}`, 4000);
+  toast(handedText(how, name), 5000);
 }
 
 function pickBackupFile() {
@@ -699,6 +802,7 @@ function restoreView() {
       ${statsList(now)}
     </div>
     <p class="note">Всё, что сейчас в приложении, заменится данными из файла. Если здесь есть нужное, чего нет в файле, сначала нажми «Назад» и сохрани копию.</p>` : ''}
+    ${broken != null ? '<p class="note">Повреждённые данные на этом телефоне заменятся данными из файла. Если не сохранял их как есть - нажми «Назад».</p>' : ''}
     <div class="bar">
       <button class="btn secondary" type="button" data-act="back">Отмена</button>
       <button class="btn primary" type="button" data-act="restore-confirm">Восстановить</button>
@@ -708,13 +812,13 @@ function restoreView() {
 
 function confirmRestore() {
   if (!restoreFile) return;
-  const old = data;
-  data = restoreFile.data;
-  if (!saveData(data)) {
-    data = old;
-    toast('Не получилось сохранить на телефоне. Данные не изменились.', 6000);
+  const written = writeData(restoreFile.data);
+  if (!written.ok) {
+    showSaveError({ reason: written.reason }, confirmRestore);
     return;
   }
+  data = restoreFile.data;
+  broken = null;
   restoreFile = null;
   ui = {};
   draft = null;
@@ -733,9 +837,9 @@ const per100Sub = p => `${fmt(p.kcal)} ккал · белок ${fmt1(p.protein)}
 
 // «Как в прошлый раз»: порция и её калории. Продукт ещё не записывали - цифры на 100 г.
 function lastSub(p) {
-  const last = lastPortion(data.entries, p.id);
-  if (!last) return per100Sub(p);
-  return `${portionText(last)} · ${fmt(nutrientsFor(p, last.grams).kcal)} ккал`;
+  if (!lastPortion(data.entries, p.id)) return per100Sub(p);
+  const next = defaultPortion(p, data.entries);
+  return `${esc(portionText(next))} · ${fmt(nutrientsFor(p, next.grams).kcal)} ккал`;
 }
 
 const kindTag = p => {
@@ -850,7 +954,7 @@ function portionView() {
         <label><input type="radio" name="unit" value="-1"${idx === -1 ? ' checked' : ''}><span>граммы</span></label>
         ${units.map((u, i) => `<label><input type="radio" name="unit" value="${i}"${idx === i ? ' checked' : ''}><span>${esc(u.label)}</span></label>`).join('')}
       </div>` : '';
-  const source = custom ? customSource(custom) : p.fdc ? `Источник: ${SOURCE.name}, № ${p.fdc}.` : 'Цифры на 100 г сохранены в записи.';
+  const source = custom ? customSource(custom) : p.fdc ? `Источник: ${SOURCE.name}, № ${esc(p.fdc)}.` : 'Цифры на 100 г сохранены в записи.';
   const topActions = forDish ? '' : `
       <div class="top-actions">
         ${custom && !editing ? '<button class="chip" type="button" data-act="edit-custom">Изменить</button>' : ''}
@@ -947,13 +1051,13 @@ function priceNote() {
   if (r.from === 'pack') {
     const p = r.pack;
     const amount = p.unit ? `${fmt1(p.count)} ${esc(p.unit.label)}` : `${fmt1(p.grams)} г`;
-    return `По цене упаковки: ${fmt(p.price)} ₸ за ${amount}, цена от ${fmtDate(p.date)}.${link('Изменить')}`;
+    return `По цене упаковки: ${fmt(p.price)} ₸ за ${amount}, цена от ${esc(fmtDate(p.date))}.${link('Изменить')}`;
   }
   if (r.from === 'dish') {
     const missing = r.missing.length ? ` Без цены: ${esc(r.missing.join(', '))}.` : '';
     return `По ценам продуктов: ${fmt(r.cost)} ₸ за всё блюдо (${fmt(r.total)} г).${missing}`;
   }
-  if (r.from === 'last') return `Как в прошлый раз (${fmtDate(r.last.date)}): ${fmt(r.last.price)} ₸ за ${fmt1(r.last.grams)} г.${link('Цена упаковки')}`;
+  if (r.from === 'last') return `Как в прошлый раз (${esc(fmtDate(r.last.date))}): ${fmt(r.last.price)} ₸ за ${fmt1(r.last.grams)} г.${link('Цена упаковки')}`;
   if (r.from === 'entry') return `Цена этой записи.${link('Цена упаковки')}`;
   return isDish
     ? 'Необязательно. У продуктов блюда нет цен - можно вписать сумму.'
@@ -1023,8 +1127,8 @@ function savePack() {
   const check = validatePackPrice({ price, amount, unit });
   showErrors(['packPrice', 'packAmount'], check.errors);
   if (!check.ok) return;
-  data.prices[p.id] = makePackPrice({ price, amount, unit });
-  persist();
+  const record = makePackPrice({ price, amount, unit });
+  if (!save(d => { d.prices[p.id] = record; }, savePack)) return;
   ui.rateInfo = priceRate(p, { prices: data.prices, entries: data.entries });
   ui.price = { typed: false, value: null };
   ui.packOpen = false;
@@ -1033,8 +1137,8 @@ function savePack() {
 }
 
 function removePack() {
-  delete data.prices[ui.product.id];
-  persist();
+  const id = ui.product.id;
+  if (!save(d => { delete d.prices[id]; }, removePack)) return;
   const entry = ui.entryId ? data.entries.find(e => e.id === ui.entryId) : null;
   initPrice(entry);
   ui.packOpen = false;
@@ -1051,16 +1155,8 @@ function setAmount(value) {
   refreshPortion();
 }
 
-// «−» и «+»: граммы - по 10, штуки - по одной (меньше одной - половинка).
 function step(dir) {
-  const cur = ui.unit ? ui.count : ui.grams;
-  if (ui.unit) {
-    const c = Number.isFinite(cur) ? cur : 1;
-    setAmount(dir > 0 ? Math.floor(c) + 1 : c > 1 ? Math.ceil(c) - 1 : 0.5);
-  } else {
-    const g = Number.isFinite(cur) ? cur : 100;
-    setAmount(dir > 0 ? Math.floor(g / 10) * 10 + 10 : Math.max(5, Math.ceil(g / 10) * 10 - 10));
-  }
+  setAmount(stepAmount(ui.unit ? ui.count : ui.grams, dir, ui.unit));
 }
 
 function changeUnit(value) {
@@ -1084,7 +1180,7 @@ function submitPortion(form) {
   if (ui.unit) ui.count = amount;
   else ui.grams = amount;
   const portion = { unit: ui.unit, count: ui.count, grams: currentGrams() };
-  const check = validatePortion({ ...portion, grams: ui.unit ? portion.grams : amount });
+  const check = validatePortion(portion);
   if (!check.ok) {
     showErrors(['amount'], { amount: check.error });
     return;
@@ -1098,17 +1194,21 @@ function submitPortion(form) {
     return;
   }
   const time = form.elements.namedItem('time').value;
+  const retry = () => document.getElementById('portion-form')?.requestSubmit();
   let entry;
   if (ui.entryId) {
-    const i = data.entries.findIndex(e => e.id === ui.entryId);
-    if (i < 0) return backToMain();
-    entry = updateEntry(data.entries[i], { ...portion, time, price });
-    data.entries[i] = entry;
+    const id = ui.entryId;
+    const ok = save(d => {
+      const i = d.entries.findIndex(e => e.id === id);
+      if (i < 0) return false;
+      entry = updateEntry(d.entries[i], { ...portion, time, price });
+      d.entries[i] = entry;
+    }, retry);
+    if (!ok) return;
   } else {
     entry = makeEntry({ product: ui.product, ...portion, time, price, id: newId() });
-    data.entries.push(entry);
+    if (!save(d => { d.entries.push(entry); }, retry)) return;
   }
-  persist();
   const money = Number.isFinite(entry.price) ? `, ${fmt(entry.price)} ₸` : '';
   const message = `${ui.entryId ? 'Сохранено' : 'Записано'}: ${entry.name}, ${portionText(entry)}${money}`;
   ui = {};
@@ -1138,8 +1238,7 @@ function deleteEntry() {
   const entry = data.entries.find(e => e.id === ui.entryId);
   if (!entry) return backToMain();
   if (!confirm(`Удалить запись «${entry.name}, ${portionText(entry)}»?`)) return;
-  data.entries = data.entries.filter(e => e.id !== entry.id);
-  persist();
+  if (!save(d => { d.entries = d.entries.filter(e => e.id !== entry.id); }, deleteEntry)) return;
   ui = {};
   backToMain();
   toast('Запись удалена');
@@ -1148,8 +1247,11 @@ function deleteEntry() {
 function toggleFavorite() {
   const id = ui.product.id;
   const on = !data.favorites.includes(id);
-  data.favorites = on ? [...data.favorites, id] : data.favorites.filter(x => x !== id);
-  persist();
+  const ok = save(d => {
+    d.favorites = d.favorites.filter(x => x !== id);
+    if (on) d.favorites.push(id);
+  }, toggleFavorite);
+  if (!ok) return;
   const btn = document.querySelector('[data-act="fav"]');
   btn.classList.toggle('on', on);
   btn.setAttribute('aria-pressed', String(on));
@@ -1268,7 +1370,7 @@ function productView() {
         </div>
         <p class="err" id="err-packPrice"></p>
         <p class="err" id="err-packAmount"></p>
-        <p class="note">${d.packDate ? `Цена от ${fmtDate(d.packDate)}. ` : ''}Стоимость порции посчитается сама.</p>
+        <p class="note">${d.packDate ? `Цена от ${esc(fmtDate(d.packDate))}. ` : ''}Стоимость порции посчитается сама.</p>
       </fieldset>
     </form>
     <div class="bar">
@@ -1305,11 +1407,14 @@ function submitProduct() {
 
   const old = d.id ? customById(d.id) : null;
   const product = makeCustomProduct(fields, { id: `c-${newId()}`, old });
-  if (packChanged) {
-    if (packFilled) data.prices[product.id] = makePackPrice({ price: packPrice, amount: packAmount });
-    else delete data.prices[product.id];
-  }
-  saveCustom(product, old);
+  saveCustom(product, old, 'product-form', d => {
+    if (packChanged) {
+      if (packFilled) d.prices[product.id] = makePackPrice({ price: packPrice, amount: packAmount });
+      else delete d.prices[product.id];
+    } else if (d.prices[product.id]) {
+      d.prices[product.id] = repackPieces(d.prices[product.id], product.units);
+    }
+  });
 }
 
 function dishSumHTML() {
@@ -1371,14 +1476,18 @@ function submitDish() {
   showErrors(['name', 'parts', 'cookedGrams'], errors);
   if (!ok) return focusFirstError(['name', 'parts', 'cookedGrams'], errors);
   const old = d.id ? customById(d.id) : null;
-  saveCustom(makeDish(fields, { id: `c-${newId()}`, old }), old);
+  saveCustom(makeDish(fields, { id: `c-${newId()}`, old }), old, 'dish-form');
 }
 
 // Сохранили новое - сразу к порции. Поправили старое - назад к его порции.
-function saveCustom(item, old) {
-  if (old) data.custom = data.custom.map(c => (c.id === old.id ? item : c));
-  else data.custom.push(item);
-  persist();
+function saveCustom(item, old, formId, extra) {
+  const ok = save(d => {
+    const i = d.custom.findIndex(c => c.id === item.id);
+    if (i < 0) d.custom.push(item);
+    else d.custom[i] = item;
+    extra?.(d);
+  }, () => document.getElementById(formId)?.requestSubmit());
+  if (!ok) return;
   draft = null;
   if (old) {
     ui.product = item;
@@ -1401,10 +1510,12 @@ function deleteCustom() {
   const c = customById(draft?.id);
   if (!c) return backToMain();
   if (!confirm(`Удалить «${c.name}»? Прошлые записи останутся.`)) return;
-  data.custom = data.custom.filter(x => x.id !== c.id);
-  data.favorites = data.favorites.filter(x => x !== c.id);
-  delete data.prices[c.id];
-  persist();
+  const ok = save(d => {
+    d.custom = d.custom.filter(x => x.id !== c.id);
+    d.favorites = d.favorites.filter(x => x !== c.id);
+    delete d.prices[c.id];
+  }, deleteCustom);
+  if (!ok) return;
   draft = null;
   ui = {};
   backToMain();
@@ -1484,10 +1595,15 @@ function nextIntroStep() {
     push('intro', { step: introStep });
     return;
   }
-  saveProfile(Object.fromEntries(PROFILE_FIELDS.map(f => [f, intro[f] ?? null])));
+  finishIntro();
+}
+
+function finishIntro() {
+  const { ok, reset } = saveProfile(Object.fromEntries(PROFILE_FIELDS.map(f => [f, intro[f] ?? null])), finishIntro);
+  if (!ok) return;
   // Сразу на главный: норма там крупно, кнопка «Добавить» - на привычном месте.
   backToMain();
-  toast(`Твоя норма - ${fmt(calcNorm(data.profile).kcal)} ккал в день. Расчёт примерный.`, 5000);
+  toast(`Твоя норма - ${fmt(calcNorm(data.profile).kcal)} ккал в день. Расчёт примерный.${reset ? ` ${MANUAL_RESET}` : ''}`, 5000);
 }
 
 function submitIntro(form) {
@@ -1501,8 +1617,9 @@ function submitIntro(form) {
 }
 
 function skipIntro() {
-  data.introSkipped = true;
-  persist();
+  // Пропуск - не запись пользователя: даже если не сохранился, из анкеты выпускаем.
+  const r = applyChange(data, d => { d.introSkipped = true; });
+  data = r.ok ? r.data : { ...r.data, introSkipped: true };
   backToMain();
 }
 
@@ -1598,22 +1715,30 @@ function submitProfile(form) {
     if (input && input.type !== 'radio') input.focus({ preventScroll: true });
     return;
   }
-  saveProfile(p);
+  const { ok: saved, reset } = saveProfile(p, () => document.getElementById('profile-form')?.requestSubmit());
+  if (!saved) return;
   screen = 'norm';
   render();
+  if (reset) toast(MANUAL_RESET, 6000);
 }
 
-function saveProfile(p) {
-  const old = data.profile ?? {};
-  data.profile = {
-    ...p,
-    manualKcal: old.manualKcal ?? null,
-    manualProtein: old.manualProtein ?? null,
-    updatedAt: new Date().toISOString()
-  };
-  // Новый вес в профиле - это и взвешивание за сегодня: оно попадёт в график.
-  if (old.weight !== p.weight) data.weights = addWeight(data.weights, { date: dayKey(), kg: p.weight });
-  persist();
+// Ответ: ok - записалось; reset - ручные калории сброшены из-за новой цели.
+function saveProfile(p, retry) {
+  let reset = false;
+  const ok = save(d => {
+    const old = d.profile ?? {};
+    const manual = carryManual(old, p.goal);
+    reset = manual.reset;
+    d.profile = {
+      ...p,
+      manualKcal: manual.manualKcal,
+      manualProtein: manual.manualProtein,
+      updatedAt: new Date().toISOString()
+    };
+    // Новый вес в профиле - это и взвешивание за сегодня: оно попадёт в график.
+    if (old.weight !== p.weight) d.weights = addWeight(d.weights, { date: dayKey(), kg: p.weight });
+  }, retry);
+  return { ok, reset };
 }
 
 /* ---------- Норма ---------- */
@@ -1715,15 +1840,16 @@ function submitManual(form) {
   const { ok, errors } = validateManual({ kcal, protein }, n);
   showErrors(['kcal', 'protein'], errors);
   if (!ok) return;
-  data.profile = {
-    ...p,
+  const manual = {
     // Совпало с расчётом - значит, ручной правки нет.
     manualKcal: kcal === n.calcKcal ? null : kcal,
     // Белок не трогали (было расчётное число) - пусть дальше считается сам.
-    manualProtein: protein == null || (n.proteinSource !== 'manual' && protein === n.protein) ? null : protein,
-    updatedAt: new Date().toISOString()
+    manualProtein: protein == null || (n.proteinSource !== 'manual' && protein === n.protein) ? null : protein
   };
-  persist();
+  const saved = save(d => {
+    d.profile = { ...(d.profile ?? p), ...manual, updatedAt: new Date().toISOString() };
+  }, () => document.getElementById('manual-form')?.requestSubmit());
+  if (!saved) return;
   render();
   toast('Сохранено');
 }
@@ -1882,16 +2008,59 @@ document.addEventListener('click', e => {
   } else if (act === 'remove-part') {
     removePart();
   } else if (act === 'reset-manual') {
-    data.profile = { ...data.profile, manualKcal: null, manualProtein: null, updatedAt: new Date().toISOString() };
-    persist();
-    render();
-    toast('Вернули расчёт');
+    resetManual();
+  } else if (act === 'save-retry') {
+    saveError?.retry?.();
+  } else if (act === 'save-export') {
+    exportUnsaved();
+  } else if (act === 'save-close') {
+    hideSaveError();
+  } else if (act === 'broken-save') {
+    saveBrokenFile();
+  } else if (act === 'broken-reset') {
+    resetBroken();
   }
+});
+
+function resetManual() {
+  const ok = save(d => {
+    d.profile = { ...d.profile, manualKcal: null, manualProtein: null, updatedAt: new Date().toISOString() };
+  }, resetManual);
+  if (!ok) return;
+  render();
+  toast('Вернули расчёт');
+}
+
+// Другая вкладка или окно что-то записали: берём свежие данные. Открытую форму не перерисовываем,
+// чтобы не стереть введённое - при сохранении изменение всё равно ляжет на свежие данные.
+// Ответ false - обычный экран показывать нельзя (или уже перерисовали).
+function reloadData() {
+  const r = readData();
+  if (r.status === 'corrupt') {
+    broken = r.raw;
+    render();
+    return false;
+  }
+  if (r.status === 'ok') {
+    data = r.data;
+    if (broken != null) {
+      broken = null;
+      screen = 'main';
+      render();
+      return false;
+    }
+  }
+  return broken == null;
+}
+window.addEventListener('storage', e => {
+  if (e.key !== KEY) return;
+  if (reloadData() && ['main', 'week', 'norm'].includes(screen) && !document.activeElement?.closest('form')) render(true);
 });
 
 // Вернулись в приложение (могла смениться дата) - обновляем главный экран.
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && screen === 'main') render();
+  if (document.visibilityState !== 'visible') return;
+  if (reloadData() && screen === 'main') render();
 });
 
 // График веса: палец или мышь - ближайшая точка с датой и весом; стрелки - с клавиатуры.
@@ -1938,6 +2107,9 @@ window.addEventListener('resize', () => {
 document.getElementById('backup-file').addEventListener('change', onBackupFile);
 
 render();
+if (stored.status === 'unavailable') {
+  toast('Браузер не даёт сохранять данные (так бывает в приватном режиме). Записывать здесь не получится.', 10000);
+}
 
 // Работа без интернета (app/sw.js). Не вышло - приложение просто работает как сайт.
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

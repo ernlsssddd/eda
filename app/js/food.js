@@ -3,6 +3,7 @@
 import { dayKey } from './day.js';
 
 export const round1 = x => Math.round(x * 10) / 10;
+export const MIN_GRAMS = 1;
 export const MAX_GRAMS = 5000;
 export const MAX_COUNT = 100;
 
@@ -73,13 +74,32 @@ export function nutrientsFor(per100, grams) {
 export const gramsFor = (unit, count) => round1(unit.g * count);
 
 // Порция: { unit: {label, g} или null, count: штук или null, grams }.
+// Границы - по итоговому весу, в каких бы единицах его ни вводили.
 export function validatePortion({ unit, count, grams }) {
   if (unit) {
-    if (!Number.isFinite(count) || count <= 0 || count > MAX_COUNT) return { ok: false, error: `Введи количество от 0,5 до ${MAX_COUNT}.` };
-  } else if (!Number.isFinite(grams) || grams <= 0 || grams > MAX_GRAMS) {
-    return { ok: false, error: `Введи вес от 1 до ${MAX_GRAMS} г.` };
+    if (!Number.isFinite(count) || count <= 0 || count > MAX_COUNT) {
+      return { ok: false, error: `Введи количество больше нуля и не больше ${MAX_COUNT}.` };
+    }
+    grams = gramsFor(unit, count);
+  }
+  if (!Number.isFinite(grams) || grams < MIN_GRAMS || grams > MAX_GRAMS) {
+    const range = `от ${MIN_GRAMS} до ${MAX_GRAMS} г`;
+    return { ok: false, error: unit ? `Порция - ${range}, а здесь ${fmt1(grams)} г.` : `Введи вес ${range}.` };
   }
   return { ok: true };
+}
+
+// «−» и «+»: граммы - по 10, штуки - по одной (меньше одной - половинка).
+// «+» не выходит за самую большую порцию.
+export function stepAmount(cur, dir, unit = null) {
+  if (unit) {
+    const c = Number.isFinite(cur) ? cur : 1;
+    if (dir < 0) return c > 1 ? Math.ceil(c) - 1 : 0.5;
+    return Math.min(Math.floor(c) + 1, MAX_COUNT, Math.max(1, Math.floor(MAX_GRAMS / unit.g)));
+  }
+  const g = Number.isFinite(cur) ? cur : 100;
+  if (dir < 0) return Math.max(5, Math.ceil(g / 10) * 10 - 10);
+  return Math.min(Math.floor(g / 10) * 10 + 10, MAX_GRAMS);
 }
 
 const pad = n => String(n).padStart(2, '0');
@@ -143,9 +163,12 @@ export function lastPortion(entries, productId) {
 export function defaultPortion(product, entries) {
   const last = lastPortion(entries, product.id);
   if (last) {
+    if (!last.unit) return last;
+    // Штуку берём нынешнюю (её вес могли поправить), количество - как в прошлый раз.
     // Штука могла исчезнуть из базы - тогда считаем в граммах.
-    if (last.unit && !(product.units ?? []).some(u => u.label === last.unit.label)) return { unit: null, count: null, grams: last.grams };
-    return last;
+    const now = (product.units ?? []).find(u => u.label === last.unit.label);
+    if (!now) return { unit: null, count: null, grams: last.grams };
+    return { unit: now, count: last.count, grams: gramsFor(now, last.count) };
   }
   const unit = product.units?.[0];
   return unit ? { unit, count: 1, grams: unit.g } : { unit: null, count: null, grams: 100 };

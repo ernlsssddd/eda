@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  costFor, dishCost, makePackPrice, packRate, priceRate, usesMoney, validatePackPrice, validatePrice
+  costFor, dishCost, makePackPrice, packRate, priceRate, usesMoney, validatePackPrice, validatePrice, repackPieces
 } from '../app/js/money.js';
 import { makeEntry, updateEntry } from '../app/js/food.js';
 import { daySummary, remaining, weekSpent } from '../app/js/day.js';
@@ -125,4 +125,13 @@ test('запись с ценой, правка цены, итоги дня и н
   assert.equal(daySummary(entries, '2026-12-17').money, 225);
   assert.equal(weekSpent(entries, '2026-12-17'), 3725);
   assert.equal(remaining({ norm: { kcal: 2000, protein: 100 }, day: daySummary(entries, '2026-12-17'), budgetWeek: 25000, spentWeek: 3725 }).money, 21275);
+});
+
+test('поправили вес штуки - упаковка в штуках пересчитывается, цена и дата те же', () => {
+  const rec = { price: 700, grams: 500, count: 10, unit: { label: 'шт', g: 50 }, date: '2026-12-19' };
+  assert.deepEqual(repackPieces(rec, [{ label: 'шт', g: 80 }]), { price: 700, grams: 800, count: 10, unit: { label: 'шт', g: 80 }, date: '2026-12-19' });
+  assert.equal(repackPieces(rec, [{ label: 'шт', g: 50 }]), rec);
+  assert.equal(repackPieces(rec, []), rec);                                  // вес штуки убрали
+  const grams = { price: 900, grams: 800, count: null, unit: null, date: '2026-12-19' };
+  assert.equal(repackPieces(grams, [{ label: 'шт', g: 80 }]), grams);
 });

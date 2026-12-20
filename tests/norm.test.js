@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  ACTIVITY, bmi, bmr, calcMacros, calcNorm, canSuggestLoss, parseNumber, roundTo, validateManual, validateProfile
+  ACTIVITY, bmi, bmr, calcMacros, calcNorm, canSuggestLoss, carryManual, parseNumber, roundTo, validateManual, validateProfile
 } from '../app/js/norm.js';
 
 const base = { sex: 'male', age: 25, height: 180, weight: 80, activity: 'mid', goal: 'maintain', budgetWeek: null };
@@ -166,4 +166,12 @@ test('числа из полей ввода', () => {
   assert.ok(Number.isNaN(parseNumber('abc')));
   assert.ok(Number.isNaN(parseNumber('-5')));
   assert.ok(Number.isNaN(parseNumber('1,2,3')));
+});
+
+test('цель сменилась - ручные калории сбрасываются, белок остаётся', () => {
+  const old = { goal: 'lose', manualKcal: 1800, manualProtein: 120 };
+  assert.deepEqual(carryManual(old, 'gain'), { manualKcal: null, manualProtein: 120, reset: true });
+  assert.deepEqual(carryManual(old, 'lose'), { manualKcal: 1800, manualProtein: 120, reset: false });
+  assert.deepEqual(carryManual({ goal: 'lose' }, 'gain'), { manualKcal: null, manualProtein: null, reset: false });
+  assert.deepEqual(carryManual(undefined, 'gain'), { manualKcal: null, manualProtein: null, reset: false });
 });

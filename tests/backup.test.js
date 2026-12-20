@@ -3,6 +3,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { BACKUP_FORMAT, backupFileName, backupStats, makeBackup, parseBackup } from '../app/js/backup.js';
+import { makeEntry } from '../app/js/food.js';
+import { makeCustomProduct, makeDish, makePart } from '../app/js/custom.js';
+import { makePackPrice } from '../app/js/money.js';
 
 const sample = () => ({
   version: 1,
@@ -13,7 +16,7 @@ const sample = () => ({
     { id: 'c', date: '2026-12-17', time: '21:00', name: 'Чай', kcal: 0, protein: 0, fat: 0, carbs: 0, price: null }
   ],
   favorites: ['usda-1'],
-  custom: [{ id: 'own-1', kind: 'product', name: 'Сырок' }],
+  custom: [{ id: 'own-1', kind: 'product', name: 'Сырок', kcal: 400, protein: 8, fat: 26, carbs: 33 }],
   prices: { 'usda-1': { price: 900, grams: 800, date: '2026-12-15' } },
   weights: [{ date: '2026-12-15', kg: 60.2 }]
 });
@@ -75,4 +78,58 @@ test('повреждённые части - отказ целиком, без п
   assert.equal(bad({ prices: [] }), false);
   assert.equal(bad({ profile: 'я' }), false);
   assert.equal(bad({ custom: [{ name: 'без id' }] }), false);
+});
+
+const file = data => JSON.stringify({ format: BACKUP_FORMAT, version: 1, data });
+
+test('невозможные даты, минусы, пустые блюда и повторы id не принимаем', () => {
+  const bad = patch => parseBackup(file({ ...sample(), ...patch })).ok;
+  const [a] = sample().entries;
+  const [own] = sample().custom;
+  assert.equal(bad({}), true);
+  assert.equal(bad({ entries: [{ ...a, date: '2026-02-31' }] }), false);
+  assert.equal(bad({ entries: [{ ...a, date: '2026-13-01' }] }), false);
+  assert.equal(bad({ entries: [{ ...a, kcal: -5 }] }), false);
+  assert.equal(bad({ entries: [{ ...a, price: -1 }] }), false);
+  assert.equal(bad({ entries: [{ ...a, per100: { kcal: -1, protein: 1, fat: 1, carbs: 1 } }] }), false);
+  assert.equal(bad({ entries: [a, a] }), false);
+  assert.equal(bad({ weights: [{ date: '2026-12-15', kg: -60 }] }), false);
+  assert.equal(bad({ weights: [{ date: '2026-02-31', kg: 60 }] }), false);
+  assert.equal(bad({ weights: [{ date: '2026-12-15', kg: 60 }, { date: '2026-12-15', kg: 61 }] }), false);
+  assert.equal(bad({ prices: { x: { price: -900, grams: 800 } } }), false);
+  assert.equal(bad({ prices: { x: { price: 900, grams: 800, date: '<img>' } } }), false);
+  assert.equal(bad({ profile: { ...sample().profile, weight: -60 } }), false);
+  assert.equal(bad({ custom: [own, own] }), false);
+  assert.equal(bad({ custom: [{ ...own, kcal: -1 }] }), false);
+  assert.equal(bad({ custom: [{ ...own, kind: 'dish', parts: [] }] }), false);
+  assert.equal(bad({ favorites: [1] }), false);
+});
+
+test('пустые данные без структуры не восстанавливаем, пустое приложение с анкетой - можно', () => {
+  assert.equal(parseBackup(file({})).ok, false);
+  assert.equal(parseBackup(file({ version: 1 })).ok, false);
+  assert.equal(parseBackup(file({ entries: [] })).ok, true);
+});
+
+test('копия из того, что пишет само приложение, восстанавливается без изменений', () => {
+  const now = new Date(2026, 11, 19, 13, 0);
+  const eggs = makeCustomProduct({ name: 'Яйца свои', kcal: 143, protein: 12.6, fat: 9.5, carbs: 0.7, pieceGrams: 50 }, { id: 'c-1', now });
+  const dish = makeDish({ name: 'Омлет', parts: [makePart(eggs, { unit: eggs.units[0], count: 2 })] }, { id: 'c-2', now });
+  const data = {
+    version: 1,
+    introSkipped: true,
+    entries: [
+      makeEntry({ product: eggs, unit: eggs.units[0], count: 2, now, id: '1', price: 120 }),
+      makeEntry({ product: dish, grams: 150, now, id: '2' }),
+      // Такую порцию в 0 г прежняя версия могла записать из-за ошибки в штуках.
+      makeEntry({ product: eggs, unit: eggs.units[0], count: 0.0001, now, id: '3' })
+    ],
+    favorites: ['c-1'],
+    custom: [eggs, dish],
+    prices: { 'c-1': makePackPrice({ price: 700, amount: 10, unit: eggs.units[0], now }) },
+    weights: [{ date: '2026-12-19', kg: 70 }]
+  };
+  const r = parseBackup(makeBackup(data, now));
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.data, JSON.parse(JSON.stringify(data)));
 });

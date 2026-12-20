@@ -36,6 +36,13 @@ export function validatePackPrice({ price, amount, unit = null }) {
   return { ok: !Object.keys(errors).length, errors };
 }
 
+// Вес штуки своего продукта поправили: упаковка в штуках весит теперь по-новому, цена и дата те же.
+export function repackPieces(rec, units = []) {
+  const unit = rec?.unit && units.find(u => u.label === rec.unit.label);
+  if (!unit || unit.g === rec.unit.g) return rec;
+  return { ...rec, grams: round1(unit.g * rec.count), unit: { label: unit.label, g: unit.g } };
+}
+
 // Цена за грамм.
 export const packRate = rec => (rec && rec.grams > 0 && Number.isFinite(rec.price) ? rec.price / rec.grams : null);
 

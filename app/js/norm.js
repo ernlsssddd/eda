@@ -132,6 +132,13 @@ export function calcNorm(p) {
   };
 }
 
+// Ручные калории ставились под прежнюю цель. Цель сменилась - калории снова считаются сами
+// (reset: об этом надо сказать). Ручной белок остаётся.
+export function carryManual(old, goal) {
+  const reset = Number.isFinite(old?.manualKcal) && old.goal !== goal;
+  return { manualKcal: reset ? null : old?.manualKcal ?? null, manualProtein: old?.manualProtein ?? null, reset };
+}
+
 // Проверка ручной правки: калории в границах нормы, белок - от 20 г до половины калорий.
 export function validateManual({ kcal, protein }, norm) {
   const errors = {};

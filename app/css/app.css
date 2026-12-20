@@ -305,6 +305,20 @@ legend, .label { display: block; margin: 0 0 8px; padding: 0; font-size: 15px; f
 .rs-card { margin-top: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); }
 .rs-list { display: grid; gap: 4px; margin: 8px 0 0; padding-left: 18px; font-size: 15px; }
 
+/* ---------- Не сохранилось ---------- */
+/* Над нижней панелью, рядом с кнопкой, которую только что нажали. Сама не пропадает. */
+.save-error { position: fixed; z-index: 30; left: 12px; right: 12px; bottom: calc(100px + env(safe-area-inset-bottom)); max-width: 456px; margin: 0 auto; padding: 14px 16px; border: 1px solid var(--attention); border-radius: 18px; background: var(--surface); box-shadow: 0 10px 34px rgba(0, 0, 0, .2); }
+.save-error[hidden] { display: none; }
+.save-error p { margin: 0; padding-right: 36px; font-size: 15px; }
+.se-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.se-actions .btn { height: 44px; padding: 0 14px; font-size: 15px; }
+.se-close { position: absolute; top: 4px; right: 4px; width: 44px; height: 44px; border: 0; background: none; color: var(--muted); font-size: 18px; cursor: pointer; }
+.se-close:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; }
+
+/* Данные на телефоне повреждены */
+.broken-actions { display: grid; justify-items: center; gap: 10px; margin-top: 22px; }
+.broken-actions .btn { flex: none; margin: 0; }
+
 /* ---------- Подсказка ---------- */
 .toast { position: fixed; z-index: 20; left: 50%; bottom: calc(100px + env(safe-area-inset-bottom)); width: min(440px, calc(100% - 32px)); padding: 12px 14px; border-radius: 14px; background: var(--ink); color: var(--bg); font-size: 14px; text-align: center; opacity: 0; transform: translate(-50%, 8px); transition: .2s; pointer-events: none; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }

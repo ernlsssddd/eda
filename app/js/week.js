@@ -1,6 +1,6 @@
 // Итоги недели и вес. Чистые функции - их проверяют автотесты (tests/week.test.js).
 // Неделя - с понедельника по воскресенье. Вес - не больше одного взвешивания в день.
-import { canSuggestLoss, LIMITS } from './norm.js';
+import { canSuggestLoss, carryManual, LIMITS } from './norm.js';
 import { daySummary, weekRange } from './day.js';
 
 const pad = n => String(n).padStart(2, '0');
@@ -103,11 +103,29 @@ export const removeWeight = (weights, date) => weights.filter(w => w.date !== da
 export const latestWeight = weights => (weights.length ? weights[weights.length - 1] : null);
 
 // Новый вес идёт в профиль: от него считается норма. Если при новом весе похудение не предлагаем,
-// цель «похудеть» меняем на «держать вес» и говорим об этом (goalChanged).
+// цель «похудеть» меняем на «держать вес» и говорим об этом (goalChanged). Ручные калории тогда
+// тоже сбрасываем (manualReset): их ставили под похудение.
 export function profileWithWeight(profile, kg) {
   const next = { ...profile, weight: round1(kg) };
   if (next.goal === 'lose' && !canSuggestLoss(next).ok) {
-    return { profile: { ...next, goal: 'maintain' }, goalChanged: true };
+    const manual = carryManual(profile, 'maintain');
+    return {
+      profile: { ...next, goal: 'maintain', ...(manual.reset ? { manualKcal: null } : {}) },
+      goalChanged: true,
+      manualReset: manual.reset
+    };
   }
-  return { profile: next, goalChanged: false };
+  return { profile: next, goalChanged: false, manualReset: false };
+}
+
+// Ось графика веса: не больше четырёх делений, при любом разбросе.
+export function weightAxis(kgs) {
+  let lo = Math.min(...kgs), hi = Math.max(...kgs);
+  if (hi - lo < 1) {
+    const mid = (hi + lo) / 2;
+    lo = mid - 0.5;
+    hi = mid + 0.5;
+  }
+  const step = [0.5, 1, 2, 5, 10, 20, 50].find(st => (hi - lo) / st <= 4) ?? 100;
+  return { lo: Math.floor(lo / step) * step, hi: Math.ceil(hi / step) * step, step };
 }

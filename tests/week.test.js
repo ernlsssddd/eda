@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   addDays, addWeight, firstDataDate, latestWeight, profileWithWeight, removeWeight, validateWeight,
-  weekDays, weekSummary, weightAverage
+  weekDays, weekSummary, weightAverage, weightAxis
 } from '../app/js/week.js';
 
 const e = (date, kcal, protein, price = null) => ({ date, time: '13:00', name: 'еда', kcal, protein, fat: 1, carbs: 1, price });
@@ -135,4 +135,22 @@ test('при ИМТ ниже 18,5 похудение не предлагаем: 
 test('первая дата с данными - чтобы не листать в пустое прошлое', () => {
   assert.equal(firstDataDate({ entries: [e('2026-12-16', 1, 1)], weights: [w('2026-12-15', 70)] }), '2026-12-15');
   assert.equal(firstDataDate({ entries: [], weights: [] }), null);
+});
+
+test('похудение пропало из-за веса - ручные калории тоже сбрасываются', () => {
+  const p = { sex: 'male', age: 25, height: 180, weight: 62, activity: 'light', goal: 'lose', manualKcal: 1700 };
+  const r = profileWithWeight(p, 59);
+  assert.equal(r.profile.manualKcal, null);
+  assert.equal(r.manualReset, true);
+  assert.equal(profileWithWeight(p, 61).profile.manualKcal, 1700);
+});
+
+test('ось графика веса не ломается при любом разбросе', () => {
+  for (const kgs of [[70, 70], [70, 71.2], [30, 300], [40, 265]]) {
+    const { lo, hi, step } = weightAxis(kgs);
+    assert.ok([lo, hi, step].every(Number.isFinite), String(kgs));
+    assert.ok(lo <= Math.min(...kgs) && hi >= Math.max(...kgs), String(kgs));
+    assert.ok((hi - lo) / step <= 6, String(kgs));
+  }
+  assert.equal(weightAxis([30, 300]).step, 100);
 });

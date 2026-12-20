@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   defaultPortion, findProduct, lastPortion, makeEntry, normalize, nutrientsFor, portionText,
-  recentProductIds, searchProducts, updateEntry, validatePortion
+  recentProductIds, searchProducts, stepAmount, updateEntry, validatePortion
 } from '../app/js/food.js';
 import { daySummary } from '../app/js/day.js';
 
@@ -142,6 +142,37 @@ test('проверка порции', () => {
   assert.equal(validatePortion({ unit: P[3].units[0], count: 0.5 }).ok, true);
   assert.equal(validatePortion({ unit: P[3].units[0], count: 0 }).ok, false);
   assert.equal(validatePortion({ unit: P[3].units[0], count: 101 }).ok, false);
+});
+
+test('порция в штуках проверяется по итоговому весу', () => {
+  const piece = { label: 'шт', g: 50 };
+  assert.equal(validatePortion({ unit: piece, count: 0.0001 }).ok, false);   // округлилось бы в 0 г
+  assert.equal(validatePortion({ unit: piece, count: 0.02 }).ok, true);      // ровно 1 г
+  assert.equal(validatePortion({ unit: { label: 'шт', g: 100 }, count: 51 }).ok, false); // 5100 г
+  assert.equal(validatePortion({ unit: { label: 'шт', g: 100 }, count: 50 }).ok, true);
+  assert.equal(validatePortion({ unit: null, grams: 0.5 }).ok, false);
+  assert.match(validatePortion({ unit: { label: 'шт', g: 100 }, count: 51 }).error, /от 1 до 5000 г/);
+});
+
+test('«+» не выходит за самую большую порцию', () => {
+  assert.equal(stepAmount(100, 1), 110);
+  assert.equal(stepAmount(4995, 1), 5000);
+  assert.equal(stepAmount(5000, 1), 5000);
+  assert.equal(stepAmount(100, -1), 90);
+  assert.equal(stepAmount(5, -1), 5);
+  assert.equal(stepAmount(100, 1, { label: 'шт', g: 5 }), 100);   // не больше 100 штук
+  assert.equal(stepAmount(10, 1, { label: 'шт', g: 500 }), 10);   // не больше 5000 г
+  assert.equal(stepAmount(1, -1, { label: 'шт', g: 50 }), 0.5);
+  assert.equal(stepAmount(0.5, 1, { label: 'шт', g: 50 }), 1);
+});
+
+test('поправили вес штуки - новая порция по новому весу, прошлые записи не меняются', () => {
+  const was = { id: 'own', name: 'Сырок', kcal: 400, protein: 8, fat: 26, carbs: 33, units: [{ label: 'шт', g: 50 }] };
+  const old = makeEntry({ product: was, unit: was.units[0], count: 2, now: at(17, 9, 0), id: 'o' });
+  const now = { ...was, units: [{ label: 'шт', g: 80 }] };
+  assert.deepEqual(defaultPortion(now, [old]), { unit: { label: 'шт', g: 80 }, count: 2, grams: 160 });
+  assert.equal(old.grams, 100);
+  assert.equal(old.unit.g, 50);
 });
 
 test('продукт из базы, а если его там нет - из записи', () => {
