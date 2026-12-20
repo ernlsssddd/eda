@@ -7,8 +7,9 @@ import {
 import { dayKey, daySummary, isDate, isSunday, macroProgress, pickDay, remaining, weekRange, weekSpent } from './day.js';
 import { KEY, applyChange, emptyData, readData, writeData } from './storage.js';
 import {
-  defaultPortion, findProduct, gramsFor, isCookedGrain, lastPortion, makeEntry, normalize, nutrientsFor,
-  portionText, recentProductIds, searchProducts, stepAmount, timeOf, updateEntry, validatePortion
+  defaultPortion, findProduct, gramsFor, isCookedGrain, lastPortion, makeEntry, makeQuickEntry, missingNote,
+  normalize, nutrientsFor, portionFromAmount, portionText, recentProductIds, recentQuick, searchFood, stepAmount,
+  timeOf, updateEntry, validatePortion, validateQuick
 } from './food.js';
 import { PRODUCTS, SOURCE } from './products.js';
 import { costFor, dishCost, makePackPrice, packRate, perDayLeft, priceRate, repackPieces, usesMoney, validatePackPrice, validatePrice } from './money.js';
@@ -109,10 +110,11 @@ function dayWord(key, short = false) {
 function render(keepScroll = false) {
   if (viewDay && viewDay >= dayKey()) viewDay = null; // сменили часовой пояс или часы
   const views = {
-    main: mainView, norm: normView, profile: profileView, add: addView, portion: portionView,
+    main: mainView, norm: normView, profile: profileView, add: addView, portion: portionView, quick: quickView,
     product: productView, dish: dishView, week: weekView, restore: restoreView, intro: introView, broken: brokenView
   };
   if (screen === 'portion' && !ui.product) screen = 'main';
+  if (screen === 'quick' && !ui.quick) screen = 'main';
   if (screen === 'restore' && !restoreFile) screen = 'main';
   if (screen === 'norm' && !hasProfile()) screen = 'main';
   if ((screen === 'product' || screen === 'dish') && draft?.kind !== screen) screen = 'main';
@@ -124,6 +126,10 @@ function render(keepScroll = false) {
   if (screen === 'profile') updateLossNote();
   window.scrollTo(0, keepScroll ? y : 0);
   if (screen === 'add') document.getElementById('q')?.focus();
+  // Новая быстрая запись: сразу в поле, которое осталось заполнить.
+  if (screen === 'quick' && !ui.quick.id && !(ui.quick.kcal || ui.quick.price)) {
+    document.querySelector(`#quick-form [name="${ui.quick.name ? 'kcal' : 'name'}"]`)?.focus();
+  }
   if (screen === 'intro') document.querySelector('#intro-form input')?.focus();
   if (screen === 'product' && !draft.id) {
     document.querySelector(`#product-form [name="${draft.name ? 'kcal' : 'name'}"]`)?.focus();
@@ -165,6 +171,7 @@ window.addEventListener('popstate', e => {
   if (s === 'add') ui.query = e.state.q ?? '';
   if (s === 'add') screen = 'add';
   else if (s === 'portion' && ui.product) screen = 'portion';
+  else if (s === 'quick' && ui.quick) screen = 'quick';
   else if ((s === 'product' || s === 'dish') && draft?.kind === s) screen = s;
   else if (s === 'day') screen = 'main';
   else if (s === 'week') screen = 'week';
@@ -267,8 +274,8 @@ function mainView(p) {
     ? `<ul class="day-list">${day.items.map(e => `
         <li><button class="dl-row" type="button" data-act="edit-entry" data-id="${esc(e.id ?? '')}">
           <span class="dl-time num">${esc(e.time ?? '')}</span>
-          <span class="dl-name">${esc(e.name ?? '')}${Number.isFinite(e.grams) ? `<small>${esc(portionText(e))}</small>` : ''}</span>
-          <span class="dl-vals"><b class="num">${fmt(e.kcal)}</b> ккал${Number.isFinite(e.price) ? `<small class="num">${fmt(e.price)} ₸</small>` : ''}</span>
+          <span class="dl-name">${esc(e.name ?? '')}${entryNote(e)}</span>
+          <span class="dl-vals">${entryValues(e)}</span>
         </button></li>`).join('')}</ul>`
     : `<p class="empty">${past ? 'За этот день ничего не записано.' : 'Пока ничего не записано.'} Нажми «Добавить» внизу.</p>`;
 
@@ -294,12 +301,30 @@ function mainView(p) {
     <section class="main-hero">${hero}
     </section>
     <section class="tiles2${withMoney ? '' : ' solo'}">${macros}${moneyTile}</section>
+    <p class="note">${gapsNote(day)}</p>
     <h2 class="list-h">${past ? capitalize(when) : 'Сегодня'}</h2>
     ${list}
     <h2 class="list-h">Избранное</h2>
     ${favBlock}
     <div class="bar"><button class="btn primary cta" type="button" data-act="add"><span class="plus" aria-hidden="true">+</span>Добавить${past ? ` за ${dayWord(shown, true)}` : ''}</button></div>
   </main>`;
+}
+
+// Записи без калорий или БЖУ в суммы не идут - одной спокойной строкой. Всё известно - пусто.
+function gapsNote({ noKcal, noMacros }) {
+  const of = n => `${n} ${plural(n, 'записи', 'записей', 'записей')}`;
+  if (noKcal && noKcal === noMacros) return `Калории и БЖУ посчитаны без ${of(noKcal)}, где их нет.`;
+  return [noKcal ? `Калории посчитаны без ${of(noKcal)}.` : '', noMacros ? `БЖУ посчитаны без ${of(noMacros)}.` : ''].filter(Boolean).join(' ');
+}
+const entryNote = e => {
+  const text = [portionText(e), missingNote(e)].filter(Boolean).join(' · ');
+  return text ? `<small>${esc(text)}</small>` : '';
+};
+// Есть калории - крупно они, цена под ними. Только цена - крупно она.
+function entryValues(e) {
+  const price = Number.isFinite(e.price) ? e.price : null;
+  if (!Number.isFinite(e.kcal)) return price == null ? '' : `<b class="num">${fmt(price)}</b> ₸`;
+  return `<b class="num">${fmt(e.kcal)}</b> ккал${price == null ? '' : `<small class="num">${fmt(price)} ₸</small>`}`;
 }
 
 // Кружок БЖУ: снаружи белок, потом жиры, внутри углеводы. Заполнено - сколько съедено от нормы.
@@ -451,6 +476,7 @@ let weekKey = null;      // любой день показанной недел�
 let restoreFile = null;  // разобранный файл копии, пока замену не подтвердили
 
 const WEEKDAYS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+const PRESETS = [50, 100, 150, 200];
 const keyToDate = key => {
   const [y, m, d] = key.split('-').map(Number);
   return new Date(y, m - 1, d);
@@ -495,7 +521,7 @@ function weekView(p) {
     const blank = (d.future || d.before) && !d.count;
     let kcal = '', money = '';
     if (!blank) {
-      kcal = d.count ? fmt(d.kcal) : '-';
+      kcal = d.counted ? fmt(d.kcal) : '-';
       money = d.count && d.priced ? fmt(d.money) : '-';
     }
     const cls = `${d.future || blank ? ' future' : ''}${d.date === today ? ' today' : ''}`;
@@ -550,8 +576,10 @@ function weekView(p) {
       ${line('Белок в среднем', s.proteinAvg == null ? '-' : `${fmt(s.proteinAvg)}${n ? ` из ${fmt(n.protein)}` : ''} г`)}
       ${moneyLines}
       ${line('Вес в среднем', s.weightAvg == null ? 'нет взвешиваний' : `${fmt1(s.weightAvg)} кг`)}${weightChange}
-      ${line('Дней с записями', `${s.daysWithEntries} из ${s.daysTracked}`)}
-      <p class="rc-foot">Нажми на день, чтобы открыть его.<br>Средние - по дням с записями.${withMoney ? '<br>₸ - стоимость съеденных порций, не чек из магазина.' : ''}</p>
+      ${line(s.noKcalCount ? 'Дней с калориями' : 'Дней с записями', `${s.daysWithEntries} из ${s.daysTracked}`)}
+      ${s.noKcalCount ? line('Записей без калорий', s.noKcalCount) : ''}
+      ${s.noMacrosCount > s.noKcalCount ? line('Записей без БЖУ', s.noMacrosCount - s.noKcalCount) : ''}
+      <p class="rc-foot">Нажми на день, чтобы открыть его.<br>Средние калории - по дням, где они есть.${s.noMacrosCount ? '<br>Белок посчитан только по записям, где он известен.' : ''}${withMoney ? '<br>₸ - стоимость съеденных порций, не чек из магазина.' : ''}</p>
     </section>
     ${budgetSection(p.budgetWeek)}
     ${weightSection()}
@@ -978,22 +1006,55 @@ const OWN_ACTIONS = `
       <button class="btn secondary" type="button" data-act="new-dish">+ Своё блюдо</button>
     </div>`;
 
+// Кнопка «Быстрая запись» на экране одна: сверху, пока ничего не ищут, иначе под найденным.
+const quickButton = (cls = 'secondary') =>
+  `<button class="btn ${cls} wide quick-btn" type="button" data-act="quick">Быстрая запись<small>столовая, доставка, кофе</small></button>`;
+
+const quickSub = e => [
+  Number.isFinite(e.kcal) ? `${fmt(e.kcal)} ккал` : '',
+  Number.isFinite(e.price) ? `${fmt(e.price)} ₸` : '',
+  missingNote(e)
+].filter(Boolean).join(' · ');
+
+// Прошлые быстрые записи отдельным списком: в базу продуктов они не попадают.
+function quickRows(list, act = 'quick-repeat', title = 'Быстрые записи') {
+  if (!list.length) return '';
+  return `<h2 class="list-h">${title}</h2><div class="food-list">${list.map(e => `
+    <button class="food-row" type="button" data-act="${act}" data-id="${esc(e.id)}">
+      <span class="fr-name">${esc(e.name)}</span>
+      <span class="fr-sub num">${esc(quickSub(e))}</span>
+    </button>`).join('')}</div>`;
+}
+
+// Под названием - порция из запроса («гречка 200»), иначе прошлая порция или цифры на 100 г.
+function rowSub(p, amount, known) {
+  const portion = portionFromAmount(p, amount);
+  if (portion) return `${esc(portionText(portion))} · ${fmt(nutrientsFor(p, portion.grams).kcal)} ккал`;
+  return known ? lastSub(p) : per100Sub(p);
+}
+
 // Для блюда ищем только продукты: блюдо внутри блюда не кладём.
 function resultsHTML(query) {
   const forDish = ui.forDish;
   const pool = forDish ? allProducts().filter(p => p.kind !== 'dish') : allProducts();
   const recent = forDish ? [] : recentProductIds(data.entries);
   const favorites = forDish ? [] : data.favorites;
+  ui.amount = null;
+  // Название для своего продукта или быстрой записи - из запроса, только если ничего не нашлось.
+  ui.newName = '';
   if (normalize(query)) {
-    const found = searchProducts(pool, query, { favorites, recent });
+    const { list: found, amount, text } = searchFood(pool, query, { favorites, recent });
+    const quick = forDish ? [] : recentQuick(data.entries, text, 3);
+    ui.amount = amount;
     if (!found.length) {
-      return forDish
-        ? '<p class="empty">Такого нет в базе. Выбери похожий продукт или пропусти. Свой продукт можно добавить потом и поправить блюдо.</p>'
-        : `<p class="empty">Такого нет в базе: для него нет проверенных цифр. Добавь сам: продукт - по цифрам с упаковки, блюдо - из продуктов.</p>${OWN_ACTIONS}`;
+      if (forDish) return '<p class="empty">Такого нет в базе. Выбери похожий продукт или пропусти. Свой продукт можно добавить потом и поправить блюдо.</p>';
+      if (quick.length) return quickRows(quick) + quickButton() + OWN_ACTIONS;
+      ui.newName = capitalize(text);
+      return `<p class="empty">Такого нет в базе: для него нет проверенных цифр. Запиши быстро - хватит калорий или цены - или добавь свой продукт или блюдо.</p>${quickButton('primary')}${OWN_ACTIONS}`;
     }
     const known = new Set([...recent, ...favorites]);
-    const list = `<div class="food-list">${found.map(p => foodRow(p, known.has(p.id) ? lastSub(p) : per100Sub(p))).join('')}</div>`;
-    return forDish ? list : list + OWN_ACTIONS;
+    const list = `<div class="food-list">${found.map(p => foodRow(p, rowSub(p, amount, known.has(p.id)))).join('')}</div>`;
+    return forDish ? list : list + quickRows(quick) + quickButton() + OWN_ACTIONS;
   }
   if (forDish) {
     return '<p class="empty">Начни вводить: рис, морковь, масло. Бери сухие и сырые продукты - сколько положил в кастрюлю.</p>';
@@ -1007,11 +1068,13 @@ function resultsHTML(query) {
   if (favs.length) html += `<h2 class="list-h">Избранное</h2><div class="food-list">${favs.map(p => foodRow(p, lastSub(p), false)).join('')}</div>`;
   if (rec.length) html += `<h2 class="list-h">Недавнее</h2><div class="food-list">${rec.map(p => foodRow(p, lastSub(p))).join('')}</div>`;
   if (own.length) html += `<h2 class="list-h">Моё</h2><div class="food-list">${own.map(p => foodRow(p, per100Sub(p))).join('')}</div>`;
-  return (html || `<p class="empty">Начни вводить название: гречка, курица, банан. В базе ${PRODUCTS.length} продуктов.</p>`) + OWN_ACTIONS;
+  html += quickRows(recentQuick(data.entries, '', 3));
+  return quickButton() + (html || `<p class="empty">Начни вводить название: гречка, курица, банан. В базе ${PRODUCTS.length} продуктов.</p>`) + OWN_ACTIONS;
 }
 
 function addView() {
-  const placeholder = ui.forDish ? 'Что положил? Например, рис' : 'Что съел? Например, гречка';
+  // Короткая подсказка - влезает и на 320px, и показывает, что вес можно писать прямо в поиске.
+  const placeholder = ui.forDish ? 'Рис 200 г' : 'Гречка 200 г';
   return `
   <main class="screen sheet">
     <div class="search-top">
@@ -1079,7 +1142,12 @@ function portionView() {
         <label><input type="radio" name="unit" value="-1"${idx === -1 ? ' checked' : ''}><span>граммы</span></label>
         ${units.map((u, i) => `<label><input type="radio" name="unit" value="${i}"${idx === i ? ' checked' : ''}><span>${esc(u.label)}</span></label>`).join('')}
       </div>` : '';
-  const source = custom ? customSource(custom) : p.fdc ? `Источник: ${SOURCE.name}, № ${esc(p.fdc)}.` : 'Цифры на 100 г сохранены в записи.';
+  // Номер в USDA нужен редко - он свёрнут.
+  const source = custom
+    ? `<p class="src">${customSource(custom)}</p>`
+    : p.fdc
+      ? `<details class="src src-more"><summary>Источник данных</summary><p>${SOURCE.name}, № ${esc(p.fdc)}.</p></details>`
+      : '<p class="src">Цифры на 100 г сохранены в записи.</p>';
   const topActions = forDish ? '' : `
       <div class="top-actions">
         ${custom && !editing ? '<button class="chip" type="button" data-act="edit-custom">Изменить</button>' : ''}
@@ -1111,22 +1179,25 @@ function portionView() {
         <span class="box" data-box="amount"><input name="amount" inputmode="decimal" autocomplete="off" value="${esc(fmt1(amount))}" aria-label="Сколько" aria-describedby="err-amount"><i id="amount-unit">${amountSuffix()}</i></span>
         <button class="step" type="button" data-act="step" data-dir="1" aria-label="Больше">+</button>
       </div>
+      <div class="presets" id="presets"${ui.unit ? ' hidden' : ''}>${PRESETS.map(g => `<button class="chip" type="button" data-act="preset" data-g="${g}" aria-pressed="${ui.grams === g}">${g} г</button>`).join('')}</div>
       <p class="err" id="err-amount"></p>
       <div class="p-result" id="p-result">${resultHTML()}</div>
       ${dayRow}
       ${forDish ? '' : `<label class="time-row"><span>Время</span><input type="time" name="time" value="${esc(ui.time ?? timeOf(new Date()))}"></label>`}
     </form>
     ${forDish ? '' : `<div class="price-block" id="price-block">${priceBlockHTML()}</div>`}
-    <p class="src">${source}${p.note ? ` ${esc(p.note)}` : ''}</p>
+    ${p.note ? `<p class="src">${esc(p.note)}</p>` : ''}
+    ${source}
     <div class="bar">${buttons}</div>
   </main>`;
 }
 
-function openPortion(product, entry = null) {
+// amount - количество из поиска («гречка 200»): подставляем в форму, но ничего не записываем.
+function openPortion(product, entry = null, amount = null) {
   const forDish = Boolean(ui.forDish);
   const portion = entry
     ? { unit: entry.unit ?? null, count: entry.unit ? entry.count : null, grams: entry.grams }
-    : defaultPortion(product, forDish ? [] : data.entries);
+    : portionFromAmount(product, amount) ?? defaultPortion(product, forDish ? [] : data.entries);
   ui = { ...ui, product, entryId: entry?.id ?? null, partIndex: null, ...portion, time: entry?.time ?? null, date: null, forDish, packOpen: false };
   if (!forDish) initPrice(entry);
   push('portion', { forDish });
@@ -1147,6 +1218,9 @@ function refreshPortion() {
   if (!input) return;
   document.getElementById('amount-unit').textContent = amountSuffix();
   document.getElementById('p-result').innerHTML = resultHTML();
+  const presets = document.getElementById('presets');
+  presets.hidden = Boolean(ui.unit);
+  for (const b of presets.children) b.setAttribute('aria-pressed', String(ui.grams === Number(b.dataset.g)));
   const priceInput = document.querySelector('#price-block [name="price"]');
   if (priceInput && !ui.price?.typed) {
     const v = currentPrice();
@@ -1207,7 +1281,8 @@ function priceNote() {
   if (r.from === 'pack') {
     const p = r.pack;
     const amount = p.unit ? `${fmt1(p.count)} ${esc(p.unit.label)}` : `${fmt1(p.grams)} г`;
-    return `По цене упаковки: ${fmt(p.price)} ₸ за ${amount}, цена от ${esc(fmtDate(p.date))}.${link('Изменить')}`;
+    // Не просто «Изменить»: такая кнопка наверху есть у своего продукта.
+    return `По цене упаковки: ${fmt(p.price)} ₸ за ${amount}, цена от ${esc(fmtDate(p.date))}.${link('Изменить цену')}`;
   }
   if (r.from === 'dish') return `По ценам продуктов: ${fmt(r.cost)} ₸ за всё блюдо (${fmt(r.total)} г).`;
   if (r.from === 'last') return `Как в прошлый раз (${esc(fmtDate(r.last.date))}): ${fmt(r.last.price)} ₸ за ${fmt1(r.last.grams)} г.${link('Цена упаковки')}`;
@@ -1431,7 +1506,7 @@ function removePart() {
 function deleteEntry() {
   const entry = data.entries.find(e => e.id === ui.entryId);
   if (!entry) return backToMain();
-  if (!confirm(`Удалить запись «${entry.name}, ${portionText(entry)}»?`)) return;
+  if (!confirm(`Удалить запись «${[entry.name, portionText(entry)].filter(Boolean).join(', ')}»?`)) return;
   if (!save(d => { d.entries = d.entries.filter(e => e.id !== entry.id); }, deleteEntry)) return;
   ui = {};
   backToMain();
@@ -1454,6 +1529,141 @@ function toggleFavorite() {
 }
 
 const newId = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`);
+
+/* ---------- Быстрая запись: что знаем, то и пишем ---------- */
+
+const QUICK_NUMBERS = ['kcal', 'price', 'protein', 'fat', 'carbs', 'grams'];
+const QUICK_FIELDS = ['name', ...QUICK_NUMBERS, 'date', 'time'];
+
+// Поля формы - строки; пустое так и остаётся пустым.
+function quickDraft(entry = null, name = '') {
+  return {
+    id: null,
+    name: entry?.name ?? name,
+    ...Object.fromEntries(QUICK_NUMBERS.map(k => [k, numStr(entry?.[k])])),
+    date: null,
+    time: null
+  };
+}
+
+function openQuick(draftFields) {
+  ui.quick = draftFields;
+  ui.entryId = draftFields.id;
+  push('quick');
+}
+
+// Новая запись с экрана «Добавить». Нечаянно нажал «назад» - введённые цифры не теряем.
+function newQuick() {
+  if (ui.quick && !ui.quick.id && (ui.quick.kcal || ui.quick.price)) return openQuick(ui.quick);
+  const fresh = quickDraft(null, ui.newName ?? '');
+  if (fresh.name && ui.amount?.unit === 'g') fresh.grams = numStr(ui.amount.value);
+  openQuick(fresh);
+}
+
+const quickDay = () => ui.quick.date ?? shownDay();
+
+function quickLabel() {
+  if (ui.quick.id) return 'Сохранить';
+  const day = quickDay();
+  return day === dayKey() || !isDate(day) ? 'Записать' : `Записать за ${dayWord(day, true)}`;
+}
+
+function quickField(name, label, unit, mode = 'decimal') {
+  return `
+      <div>
+        <label class="field"><span class="label">${label}</span>
+          <span class="box" data-box="${name}"><input name="${name}" inputmode="${mode}" autocomplete="off" value="${esc(ui.quick[name])}" aria-describedby="err-${name}"><i>${unit}</i></span>
+        </label>
+        <p class="err" id="err-${name}"></p>
+      </div>`;
+}
+
+function quickView() {
+  const q = ui.quick;
+  const editing = Boolean(q.id);
+  const more = QUICK_NUMBERS.slice(2).some(k => q[k]);
+  return `
+  <main class="screen sheet">
+    <header class="sheet-top"><button class="chip" type="button" data-act="back">← Назад</button></header>
+    <h1 class="p-name">Быстрая запись</h1>
+    <p class="lead">Хватит калорий или цены. Калории на глаз - это оценка. Пустое - «не знаю», не ноль.</p>
+    <form id="quick-form" class="edit-form" novalidate>
+      <div>
+        <label class="field"><span class="label">Что это</span>
+          <span class="box text" data-box="name"><input name="name" autocomplete="off" maxlength="60" placeholder="Например, шаурма" value="${esc(q.name)}" aria-describedby="err-name"></span>
+        </label>
+        <p class="err" id="err-name"></p>
+      </div>
+      <div>
+        <div class="quick-pair">
+          ${quickField('kcal', 'Калории за порцию', 'ккал')}
+          ${quickField('price', 'Цена', '₸', 'numeric')}
+        </div>
+        <p class="err" id="err-empty" data-box="empty"></p>
+      </div>
+      <details class="card quick-more"${more || editing ? ' open' : ''}>
+        <summary>БЖУ, вес, день и время</summary>
+        <div class="card-body">
+          <div class="quick-macros">
+            ${quickField('protein', 'Белки', 'г')}
+            ${quickField('fat', 'Жиры', 'г')}
+            ${quickField('carbs', 'Углев.', 'г')}
+          </div>
+          ${quickField('grams', 'Вес порции', 'г')}
+          <label class="time-row"><span>День</span><input type="date" name="date" max="${dayKey()}" value="${esc(quickDay())}" aria-describedby="err-date"></label>
+          <p class="err" id="err-date"></p>
+          <label class="time-row"><span>Время</span><input type="time" name="time" value="${esc(q.time ?? timeOf(new Date()))}"></label>
+        </div>
+      </details>
+    </form>
+    ${editing ? '' : quickRows(recentQuick(data.entries), 'quick-fill', 'Раньше записывал')}
+    <div class="bar">
+      ${editing ? '<button class="btn secondary" type="button" data-act="delete-entry">Удалить</button>' : ''}
+      <button class="btn primary" type="submit" form="quick-form" id="quick-submit">${quickLabel()}</button>
+    </div>
+  </main>`;
+}
+
+function submitQuick(form) {
+  const q = ui.quick;
+  const raw = name => form.elements.namedItem(name).value;
+  const n = Object.fromEntries(QUICK_NUMBERS.map(k => [k, parseNumber(raw(k))]));
+  const errors = { ...validateQuick({ name: raw('name'), ...n }).errors };
+  const price = validatePrice(n.price);
+  if (!price.ok) errors.price = price.error;
+  const date = raw('date');
+  if (!(isDate(date) && date <= dayKey())) errors.date = 'Выбери день не позже сегодняшнего.';
+  showErrors(['name', ...QUICK_NUMBERS, 'empty', 'date'], errors);
+  const first = Object.keys(errors)[0];
+  if (first) {
+    // Ошибка в свёрнутой части - раскрываем, чтобы её было видно.
+    if (!['name', 'kcal', 'price', 'empty'].includes(first)) form.querySelector('details').open = true;
+    form.elements.namedItem(first === 'empty' ? 'kcal' : first)?.focus();
+    return;
+  }
+  // Записываем на сегодня и время не трогали - берём время нажатия.
+  const time = !q.id && q.time == null && date === dayKey() ? '' : raw('time');
+  const fields = { name: raw('name'), ...n, date, time };
+  const retry = () => document.getElementById('quick-form')?.requestSubmit();
+  let entry;
+  const ok = save(d => {
+    if (q.id) {
+      const i = d.entries.findIndex(e => e.id === q.id);
+      if (i < 0) return false;
+      entry = makeQuickEntry({ ...fields, old: d.entries[i] });
+      d.entries[i] = entry;
+    } else {
+      entry = makeQuickEntry({ ...fields, id: newId() });
+      d.entries.push(entry);
+    }
+  }, retry);
+  if (!ok) return;
+  const when = entry.date === dayKey() ? '' : ` за ${dayWord(entry.date)}`;
+  const message = `${q.id ? 'Сохранено' : 'Записано'}${when}: ${entry.name}, ${quickSub(entry)}`;
+  ui = {};
+  backToMain();
+  toast(message);
+}
 
 /* ---------- Свой продукт и своё блюдо ---------- */
 
@@ -1498,7 +1708,7 @@ const draftHasContent = d => (d.kind === 'dish' ? d.parts.length > 0 : MACROS.so
 
 // Новый продукт или блюдо. Недоделанный черновик (случайно нажал «назад») не теряем.
 function openNewCustom(kind) {
-  const name = capitalize((ui.query ?? '').trim());
+  const name = ui.newName ?? '';
   if (!(draft?.kind === kind && !draft.id && draftHasContent(draft))) {
     draft = kind === 'dish' ? dishDraft(null, name) : productDraft(null, name);
   }
@@ -2072,6 +2282,7 @@ document.addEventListener('submit', e => {
   if (e.target.id === 'profile-form') submitProfile(e.target);
   else if (e.target.id === 'manual-form') submitManual(e.target);
   else if (e.target.id === 'portion-form') submitPortion(e.target);
+  else if (e.target.id === 'quick-form') submitQuick(e.target);
   else if (e.target.id === 'product-form') submitProduct();
   else if (e.target.id === 'dish-form') submitDish();
   else if (e.target.id === 'weight-form') submitWeight(e.target);
@@ -2095,7 +2306,11 @@ function onFieldChange(e) {
   if (!name) return;
   showErrors([name], {});
   if (name === 'age' || name === 'height' || name === 'weight') updateLossNote();
-  if (screen === 'product' && draft && PRODUCT_FIELDS.includes(name)) {
+  if (screen === 'quick' && ui.quick && QUICK_FIELDS.includes(name)) {
+    ui.quick[name] = e.target.value;
+    showErrors(['empty'], {});
+    if (name === 'date') document.getElementById('quick-submit').textContent = quickLabel();
+  } else if (screen === 'product' && draft && PRODUCT_FIELDS.includes(name)) {
     draft[name] = e.target.value;
     if (MACROS.includes(name)) document.getElementById('note-energy').textContent = energyNote();
   } else if (screen === 'dish' && draft && (name === 'name' || name === 'cookedGrams')) {
@@ -2145,6 +2360,10 @@ document.addEventListener('keydown', e => {
     if (screen !== 'portion') return;
     e.preventDefault();
     savePack();
+  } else if (screen === 'quick' && e.target.form?.id === 'quick-form') {
+    // Кнопка «Записать» стоит вне формы - Enter на телефоне отправляем сами.
+    e.preventDefault();
+    e.target.form.requestSubmit();
   } else if (name === 'price' && screen === 'portion') {
     e.preventDefault();
     document.getElementById('portion-form')?.requestSubmit();
@@ -2205,12 +2424,25 @@ document.addEventListener('click', e => {
   } else if (act === 'pick') {
     if (screen === 'main') ui = {};
     const product = findProduct(el.dataset.id, allProducts(), data.entries);
-    if (product) openPortion(product);
+    if (product) openPortion(product, null, screen === 'add' ? ui.amount : null);
   } else if (act === 'edit-entry') {
     ui = {};
     const entry = data.entries.find(x => x.id === el.dataset.id);
-    if (entry?.per100) openPortion(findProduct(entry.productId, allProducts(), data.entries) ?? { id: entry.productId, name: entry.name, ...entry.per100 }, entry);
+    if (entry?.quick) openQuick({ ...quickDraft(entry), id: entry.id, date: entry.date, time: entry.time });
+    else if (entry?.per100) openPortion(findProduct(entry.productId, allProducts(), data.entries) ?? { id: entry.productId, name: entry.name, ...entry.per100 }, entry);
     else if (entry) toast('Эту запись поправить нельзя: в ней нет цифр на 100 г.');
+  } else if (act === 'quick') {
+    newQuick();
+  } else if (act === 'quick-repeat') {
+    const entry = data.entries.find(x => x.id === el.dataset.id);
+    if (entry) openQuick(quickDraft(entry));
+  } else if (act === 'quick-fill') {
+    const entry = data.entries.find(x => x.id === el.dataset.id);
+    if (!entry) return;
+    ui.quick = { ...quickDraft(entry), date: ui.quick.date };
+    render();
+  } else if (act === 'preset') {
+    setAmount(Number(el.dataset.g));
   } else if (act === 'step') {
     step(Number(el.dataset.dir));
   } else if (act === 'fav') {
@@ -2338,9 +2570,13 @@ document.addEventListener('focusout', e => {
   if (chart) hideWeightPoint(chart);
 });
 
-// Поле веса уже заполнено прошлым весом: касание выделяет число, новое сразу его заменяет.
+// Вес и порция уже заполнены прошлым числом: касание выделяет его, новое сразу заменяет.
 document.addEventListener('focusin', e => {
-  if (e.target.name === 'kg') e.target.select();
+  const input = e.target;
+  if (input.name !== 'kg' && input.name !== 'amount') return;
+  input.select();
+  // Иначе отпускание пальца (мышки) снимает выделение и ставит курсор.
+  input.addEventListener('mouseup', up => up.preventDefault(), { once: true });
 });
 
 // Повернули телефон или поменяли ширину окна - график перерисовываем под новую ширину.

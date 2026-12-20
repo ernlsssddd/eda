@@ -53,7 +53,10 @@ export function daySummary(entries, key) {
   }), { kcal: 0, protein: 0, fat: 0, carbs: 0, money: 0 });
   // Сколько записей с известной ценой: 0 ₸ - тоже цена, «не вписана» - нет.
   const priced = items.filter(e => Number.isFinite(e.price)).length;
-  return { items, priced, ...totals };
+  // Быстрые записи бывают без калорий или без БЖУ: в суммы они не идут, и об этом надо сказать.
+  const counted = items.filter(e => Number.isFinite(e.kcal)).length;
+  const noMacros = items.filter(e => !MACROS.every(k => Number.isFinite(e[k]))).length;
+  return { items, priced, counted, noKcal: items.length - counted, noMacros, ...totals };
 }
 
 // Сколько потрачено за неделю (понедельник - воскресенье), в которую входит день key.

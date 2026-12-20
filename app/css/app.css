@@ -208,7 +208,7 @@ legend, .label { display: block; margin: 0 0 8px; padding: 0; font-size: 15px; f
 /* ---------- Добавление еды ---------- */
 .sheet { padding-top: calc(10px + env(safe-area-inset-top)); }
 .search-top { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 10px; margin: 0 -20px; padding: 10px 20px 12px; background: var(--bg); }
-.search-box { flex: 1; height: 52px; }
+.search-box { flex: 1; min-width: 0; height: 52px; }
 .search-box input { font-size: 17px; font-weight: 500; -webkit-appearance: none; appearance: none; }
 .search-box input::placeholder { color: var(--muted); font-weight: 400; }
 .food-list { display: grid; gap: 8px; margin-top: 8px; }
@@ -231,9 +231,26 @@ legend, .label { display: block; margin: 0 0 8px; padding: 0; font-size: 15px; f
 .p-result { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; font-size: 17px; color: var(--muted); }
 .p-result b { font-size: 44px; font-weight: 800; letter-spacing: -.03em; color: var(--ink); }
 .p-result span { flex-basis: 100%; font-size: 15px; }
-.time-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 15px; font-weight: 600; }
-.time-row input { height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); font-variant-numeric: tabular-nums; }
+.presets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: -4px; }
+.presets[hidden] { display: none; }
+.presets .chip { height: 44px; padding: 0; font-variant-numeric: tabular-nums; }
+.presets .chip[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 16%, var(--soft)); color: var(--accent); }
+/* День и время правят редко - строки тихие и невысокие. */
+.time-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 14px; color: var(--muted); }
+.time-row input { height: 40px; padding: 0 10px; border: 0; border-radius: 12px; background: var(--soft); color: var(--ink); font-size: 16px; font-variant-numeric: tabular-nums; }
 .src { margin: 22px 0 0; font-size: 13px; color: var(--muted); }
+.src + .src { margin-top: 6px; }
+.src-more summary { padding: 8px 0; cursor: pointer; }
+.src-more p { margin: 0; }
+.quick-btn { display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.25; }
+.quick-btn small { font-size: 12px; font-weight: 500; opacity: .75; }
+.quick-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; align-items: end; }
+.quick-macros { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.quick-more { margin-top: 0; }
+/* Без minmax колонка растягивается по самому широкому полю и на 320px вылезает за экран. */
+.edit-form, .quick-more .card-body { grid-template-columns: minmax(0, 1fr); }
+.quick-more .card-body { display: grid; gap: 14px; }
+.quick-macros .box, .quick-pair .box { padding: 0 12px; }
 .step:focus-visible, .food-row:focus-visible, .dl-row:focus-visible, .time-row input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* ---------- Своё: продукты, блюда, цены ---------- */

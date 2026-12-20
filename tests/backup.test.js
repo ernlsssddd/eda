@@ -141,3 +141,17 @@ test('бюджет без анкеты переживает копию и не �
   assert.deepEqual(r.data.profile, { budgetWeek: 21000 });
   assert.equal(r.stats.hasProfile, false);
 });
+
+test('быстрая запись в копии: калорий может не быть, если есть цена', () => {
+  const quick = { id: 'q', quick: true, date: '2026-12-17', time: '13:00', name: 'Шаурма', kcal: null, protein: null, fat: null, carbs: null, grams: null, price: 1200 };
+  const data = sample();
+  data.entries.push(quick);
+  const back = parseBackup(makeBackup(data, new Date('2026-12-17T10:00:00Z')));
+  assert.ok(back.ok);
+  assert.equal(back.data.entries.at(-1).kcal, null);
+  for (const bad of [{ ...quick, price: null }, { ...quick, kcal: '600' }, { ...quick, quick: false }]) {
+    const copy = sample();
+    copy.entries.push(bad);
+    assert.equal(parseBackup(makeBackup(copy)).ok, false);
+  }
+});

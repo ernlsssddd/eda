@@ -50,12 +50,16 @@ export function weekSummary({ entries = [], weights = [], key, today, since = nu
       money: d.money,
       priced: d.priced > 0,
       pricedCount: d.priced,
+      counted: d.counted,
+      noKcal: d.noKcal,
+      noMacros: d.noMacros,
       future: date > today,
       before: from != null && date < from
     };
   });
-  const filled = days.filter(d => d.count > 0 && !d.future);
-  const moneyDays = filled.filter(d => d.priced);
+  // Дни с калориями: день, где вписана только цена, в средние калории не идёт.
+  const filled = days.filter(d => d.counted > 0 && !d.future);
+  const moneyDays = days.filter(d => d.priced && !d.future);
   const moneyAvg = avg(moneyDays.map(d => d.money));
   const passed = days.filter(d => !d.future).length;
   const tracked = days.filter(d => !d.future && !d.before).length;
@@ -79,6 +83,8 @@ export function weekSummary({ entries = [], weights = [], key, today, since = nu
     moneyAvg: moneyAvg == null ? null : Math.round(moneyAvg),
     entriesCount: days.reduce((s, d) => s + d.count, 0),
     pricedCount: days.reduce((s, d) => s + d.pricedCount, 0),
+    noKcalCount: days.reduce((s, d) => s + d.noKcal, 0),
+    noMacrosCount: days.reduce((s, d) => s + d.noMacros, 0),
     // Сколько дней недели осталось, считая сегодня. Не эта неделя - 0.
     daysLeft: today >= start && today <= end ? 7 - weekdayIndex(today) : 0,
     weightAvg,

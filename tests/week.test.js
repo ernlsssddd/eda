@@ -185,3 +185,15 @@ test('ось графика веса не ломается при любом р�
   }
   assert.equal(weightAxis([30, 300]).step, 100);
 });
+
+test('день, где вписана только цена, не идёт в средние калории, но идёт в деньги', () => {
+  const price = { date: '2026-12-15', time: '13:00', name: 'обед', kcal: null, protein: null, fat: null, carbs: null, price: 1000, quick: true };
+  const s = weekSummary({ entries: [e('2026-12-14', 2000, 100, 500), price], key: '2026-12-15', today: '2026-12-16', since: '2026-12-14' });
+  assert.equal(s.kcalAvg, 2000);
+  assert.equal(s.proteinAvg, 100);
+  assert.equal(s.daysWithEntries, 1);
+  assert.equal(s.kcal, 2000);
+  assert.equal(s.money, 1500);
+  assert.equal(s.moneyAvg, 750);
+  assert.deepEqual([s.noKcalCount, s.noMacrosCount, s.entriesCount], [1, 1, 2]);
+});

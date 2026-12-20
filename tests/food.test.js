@@ -3,10 +3,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  defaultPortion, findProduct, isCookedGrain, lastPortion, makeEntry, normalize, nutrientsFor, portionText,
-  recentProductIds, searchProducts, stepAmount, updateEntry, validatePortion
+  defaultPortion, findProduct, isCookedGrain, lastPortion, makeEntry, makeQuickEntry, missingNote, normalize,
+  nutrientsFor, parseQuery, portionFromAmount, portionText, recentProductIds, recentQuick, searchFood,
+  searchProducts, stepAmount, updateEntry, validatePortion, validateQuick
 } from '../app/js/food.js';
 import { daySummary } from '../app/js/day.js';
+import { PRODUCTS } from '../app/js/products.js';
 
 const P = [
   { id: 'a', name: 'Гречка варёная', alias: 'гречневая каша', kcal: 92, protein: 3.4, fat: 0.6, carbs: 19.9 },
@@ -216,4 +218,130 @@ test('подсказка про сухую крупу - только для ва
   for (const name of ['Яйцо куриное варёное', 'Курица грудка варёная', 'Колбаса варёная', 'Варенье', 'Вареники с картофелем', 'Картофель варёный', 'Гречка сухая', 'Макароны сухие', 'Рисовая бумага']) {
     assert.equal(isCookedGrain(name), false, name);
   }
+});
+
+const names = (q, options) => searchProducts(PRODUCTS, q, options).map(p => p.name);
+const byName = n => PRODUCTS.find(p => p.name === n);
+
+test('«сырок» не выдаёт салями, сырой фарш и блюда «с сыром»', () => {
+  assert.deepEqual(names('сырок'), []);
+  assert.ok(names('сыр')[0].startsWith('Сыр '));
+  // Свой сырок находится как обычно.
+  const own = { id: 'own', name: 'Сырок глазированный', kcal: 400, protein: 8, fat: 26, carbs: 33 };
+  assert.deepEqual(searchProducts([own, ...PRODUCTS], 'сырок').map(p => p.name), ['Сырок глазированный']);
+});
+
+test('свежий огурец выше солёных, даже если солёные в избранном', () => {
+  const salted = byName('Огурцы солёные').id;
+  assert.equal(names('огурцы')[0], 'Огурец');
+  assert.equal(names('огурцы', { favorites: [salted], recent: [salted] })[0], 'Огурец');
+  assert.equal(names('огурцы солёные')[0], 'Огурцы солёные');
+});
+
+test('избранное не обгоняет более точное совпадение', () => {
+  const fav = n => ({ favorites: [byName(n).id] });
+  assert.ok(names('сыр', fav('Вареники с картошкой или сыром'))[0].startsWith('Сыр '));
+  assert.ok(names('молоко', fav('Картофельное пюре на молоке'))[0].startsWith('Молоко'));
+});
+
+test('добавка в названии («с картошкой») не выше самого продукта', () => {
+  assert.equal(names('картошка')[0], 'Картофель варёный');
+  assert.equal(names('молоко')[0], 'Молоко 3,2%');
+});
+
+test('опечатки и переставленные буквы, без посторонних продуктов', () => {
+  for (const q of ['грчека', 'гречкп', 'гречак']) {
+    const found = names(q);
+    assert.ok(found.length && found.every(n => n.startsWith('Гречка')), q);
+  }
+  assert.ok(names('курциа')[0].startsWith('Курица'));
+  assert.equal(names('банна')[0], 'Банан');
+  assert.equal(names('моркоь')[0], 'Морковь');
+  // Того, чего в базе нет, опечатками не подменяем.
+  for (const q of ['шаурма', 'плов', 'борщ', 'донер', 'пельмени', 'самса', 'кофе с молоком']) assert.deepEqual(names(q), [], q);
+});
+
+test('количество в запросе', () => {
+  const cases = [
+    ['гречка 200', 'гречка', 200, null],
+    ['гречка 200 г', 'гречка', 200, 'g'],
+    ['200 г гречки', 'гречки', 200, 'g'],
+    ['200г гречки', 'гречки', 200, 'g'],
+    ['2 яйца', 'яйца', 2, null],
+    ['яйца 2 шт', 'яйца', 2, 'pcs'],
+    ['банан 1 шт', 'банан', 1, 'pcs'],
+    ['молоко 250 мл', 'молоко', 250, 'g'],
+    ['мясо 0,5 кг', 'мясо', 500, 'g']
+  ];
+  for (const [q, text, value, unit] of cases) assert.deepEqual(parseQuery(q), { text, amount: { value, unit } }, q);
+  // Проценты жирности, одно число и число в середине - не количество.
+  for (const q of ['молоко 2,5%', 'молоко 3,2%', 'молоко 3,2', '200', 'фарш 80 20 сырой']) assert.equal(parseQuery(q).amount, null, q);
+});
+
+test('число из названия не принимаем за количество', () => {
+  const fat = searchFood(PRODUCTS, 'сметана 20');
+  assert.equal(fat.amount, null);
+  assert.equal(fat.list[0].name, 'Сметана около 20%');
+  assert.deepEqual(searchFood(PRODUCTS, 'сметана 20 г').amount, { value: 20, unit: 'g' });
+  assert.equal(searchFood(PRODUCTS, '200 г гречки').list[0].name, 'Гречка варёная');
+});
+
+test('порция по количеству: штуки и граммы', () => {
+  const egg = byName('Яйцо куриное сырое');
+  assert.deepEqual(portionFromAmount(egg, { value: 2, unit: null }), { unit: egg.units[0], count: 2, grams: 100 });
+  assert.deepEqual(portionFromAmount(egg, { value: 150, unit: null }), { unit: null, count: null, grams: 150 });
+  assert.equal(portionFromAmount(byName('Банан'), { value: 1, unit: 'pcs' }).grams, 118);
+  // «6 шт» наггетсов - одна порция из базы.
+  const nuggets = byName('Наггетсы куриные');
+  assert.deepEqual(portionFromAmount(nuggets, { value: 6, unit: 'pcs' }), { unit: nuggets.units[0], count: 1, grams: 96 });
+  // У гречки штук нет - берём обычную порцию.
+  assert.equal(portionFromAmount(byName('Гречка варёная'), { value: 2, unit: 'pcs' }), null);
+  assert.equal(portionFromAmount(egg, null), null);
+});
+
+test('быстрая запись: хватает калорий или цены, пустую не сохраняем', () => {
+  assert.ok(validateQuick({ name: 'Шаурма', price: 1200 }).ok);
+  assert.ok(validateQuick({ name: 'Шаурма', kcal: 600 }).ok);
+  assert.ok(validateQuick({ name: 'Вода', kcal: 0 }).ok);
+  assert.ok(validateQuick({ name: 'Шаурма' }).errors.empty);
+  assert.ok(validateQuick({ name: 'Шаурма', protein: 20 }).errors.empty);
+  assert.ok(validateQuick({ name: '  ', kcal: 100 }).errors.name);
+  assert.ok(validateQuick({ name: 'x', kcal: -1 }).errors.kcal);
+  assert.ok(validateQuick({ name: 'x', kcal: NaN }).errors.kcal);
+  assert.ok(validateQuick({ name: 'x', kcal: 100, fat: NaN }).errors.fat);
+  assert.ok(validateQuick({ name: 'x', kcal: 100, grams: 0 }).errors.grams);
+});
+
+test('быстрая запись: неизвестное - null, а не ноль; правка сохраняет id', () => {
+  const now = new Date(2026, 11, 20, 13, 5);
+  const e = makeQuickEntry({ name: '  Шаурма  ', price: 1200, now, id: 'q1' });
+  assert.deepEqual(
+    [e.name, e.kcal, e.protein, e.fat, e.carbs, e.grams, e.price, e.date, e.time, e.quick],
+    ['Шаурма', null, null, null, null, null, 1200, '2026-12-20', '13:05', true]
+  );
+  assert.equal(e.productId, undefined);
+  assert.equal(portionText(e), '');
+  const later = makeQuickEntry({ name: 'Шаурма', kcal: 650, price: 1200, date: '2026-12-19', old: e, now: new Date(2026, 11, 21) });
+  assert.deepEqual([later.id, later.date, later.time, later.createdAt, later.kcal], ['q1', '2026-12-19', '13:05', e.createdAt, 650]);
+});
+
+test('быстрая запись: чего не хватает и что повторить', () => {
+  assert.equal(missingNote({ kcal: null }), 'только цена');
+  assert.equal(missingNote({ kcal: 500, protein: null, fat: null, carbs: null }), 'без БЖУ');
+  assert.equal(missingNote({ kcal: 500, protein: 20, fat: null, carbs: null }), 'БЖУ не все');
+  assert.equal(missingNote({ kcal: 500, protein: 0, fat: 0, carbs: 0 }), '');
+  const q = (id, name, createdAt, date = '2026-12-20') => ({ id, name, createdAt, date, time: '13:00', quick: true, kcal: 1 });
+  const list = [q('1', 'Шаурма', 'a'), q('2', 'Кофе с молоком', 'b'), q('3', 'шаурма ', 'c'), { id: '4', name: 'Гречка', date: '2026-12-20', createdAt: 'd' }];
+  assert.deepEqual(recentQuick(list).map(e => e.id), ['3', '2']);
+  assert.deepEqual(recentQuick(list, 'коф').map(e => e.id), ['2']);
+  assert.deepEqual(recentProductIds(list.slice(0, 3)), []);
+});
+
+test('итоги дня с быстрыми записями', () => {
+  const day = daySummary([
+    { date: '2026-12-20', kcal: 500, protein: 20, fat: 10, carbs: 60, price: null },
+    { date: '2026-12-20', kcal: null, protein: null, fat: null, carbs: null, price: 1200 },
+    { date: '2026-12-20', kcal: 300, protein: null, fat: null, carbs: null, price: 400 }
+  ], '2026-12-20');
+  assert.deepEqual([day.kcal, day.protein, day.money, day.counted, day.noKcal, day.noMacros, day.priced], [800, 20, 1600, 2, 1, 2, 2]);
 });

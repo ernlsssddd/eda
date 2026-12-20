@@ -20,7 +20,10 @@ const goodPer100 = p => isObj(p) && NUTRIENTS.every(k => isNum(p[k]));
 const goodUnit = u => u == null || (isObj(u) && typeof u.label === 'string' && isNum(u.g));
 const unique = list => new Set(list).size === list.length;
 
-const goodEntry = e => isObj(e) && isDate(e.date) && isNum(e.kcal) &&
+// У быстрой записи калории могут быть неизвестны, но тогда должна быть цена.
+const goodKcal = e => (e.quick === true ? optNum(e.kcal) && (isNum(e.kcal) || isNum(e.price)) : isNum(e.kcal));
+
+const goodEntry = e => isObj(e) && isDate(e.date) && goodKcal(e) &&
   allOptNum(e, ['protein', 'fat', 'carbs', 'grams', 'count', 'price']) &&
   ['id', 'name', 'time', 'productId', 'createdAt'].every(k => optStr(e[k])) &&
   goodUnit(e.unit) && (e.per100 == null || goodPer100(e.per100));
